@@ -4,6 +4,7 @@
 - **Branch:** `milestone/m14-python` (created from `main` at `882afd3517cda6f10c901dd973dc8f5e4083b2c2`)
 - **Planning Mode:** Solo Owner-Directed Planning + Two-Pass Adversarial Self-Review (`briefs/M14-planning/self-review.md`)
 - **Status:** M14-B ownership contract frozen from the M14-A live probe and independent replay. Dispatch B only after the Phase A evidence supplement is committed and both owner-designated reviewers clear that gate. This freeze does not authorize C or later phases.
+- **Current continuation:** M14-B is accepted at `163a299`. The [frozen M14-C phase brief](M14-C-pypi-updates.md) supersedes this master's earlier C-specific details as recorded in [§6](#6-m14-c-freeze-decision). This is not an implementation dispatch.
 
 ---
 
@@ -403,3 +404,29 @@ Compare each candidate against its pinned phase base (names and content), includ
 4. **Risk 4 (Medium) — Exhaustive Enum Switch & Error-String Test Pin Cascades:**
    - *Failure mode:* Adding `.uvTool` and `.pip` to `PackageManager`, `.pep440` to `VersionScheme`, `.pythonInterpreterIncompatible` to `UnknownReason`, and `.uvToolUpdate`/`.uvToolUninstall` to `AcceptedOperation` affects compiler exhaustiveness and error-string pins in `DetectorMetadataTests.swift` and `DetectorRegistry.swift`.
    - *Mitigation:* Add each enum case and all affected exhaustive arms/test changes at the same phase boundary. In particular C must update `ToolDetailView.plainLanguageReason` and the narrowly excepted `NpmUpdateOperation.map(_:)`. Compile all product targets, not only the Core test filter.
+
+## 6. M14-C freeze decision
+
+[M14-C — read-only PyPI update checks](M14-C-pypi-updates.md) is frozen on `milestone/m14-python`
+against the accepted M14-B product base `163a2995eeedb5ac3bef945175199c46a07bc8ba`.
+The bounded brief takes precedence for C's R2/R3 selection and cache rules, R11 Settings work,
+R13's scoped AppSupport test addition, R15 transport details, and the §3 Phase C description.
+Strict affirmative PyPI provenance stands; the endpoint is PyPI Simple Index JSON. Unknown,
+direct, and custom provenance do not reach PyPI or its cache. No Python catalogue or mutation
+change is included. Later phases and owner authorization boundaries remain unchanged.
+
+The reviewers worked independently, read-only, in separate [Tern](https://stencil.so/tern#script)
+terminals (Tern `0.9.39`, build `9ca0ebf`). Both explicitly approved the same final candidate:
+
+| CLI and model | Effort | Verdict | Session |
+|---|---|---|---|
+| Grok CLI `1.0.92`, Grok 4.7 | high | PASS — approved to freeze | `01a228de-95e8-78f2-b084-57b8b845d42c` |
+| mcode CLI `0.7.6`, MiniMax M3.1-Flash | xhigh | PASS — approved to freeze | `mvs_3516d80957eb420d91b22ec5feb4e303` |
+
+Reviewed candidate SHA-256: `4f64b39af7835cb32ea517cb76dfd63b04c64c323e6c7b5c352849b08a149ff3`.
+Freezing changed only the candidate's status line. MiniMax's first review tightened the
+artifact filename and curl status contracts. Grok's review tightened Python admission,
+the ordered compatibility outcomes, interpreter cache identity, and the source of the four
+cache paths. Both rechecked those contracts before passing the final candidate. MiniMax's
+non-blocking verification suggestions covered local/offline copy, off-PATH and missing-banner
+cases, and separating the Core cache-clear proof from its app interaction check.
