@@ -9,9 +9,9 @@
 // The scratch/registry/environment/service helpers and the gated scanner seam live in
 // `InventoryServiceTests.swift` (same target) and are reused here unmodified.
 
-import AgentLensCore
 import Foundation
 import Testing
+@testable import AgentLensCore
 @testable import AgentLensAppSupport
 
 // MARK: Fixtures for the view-model tests
@@ -2683,4 +2683,129 @@ private func assertEveryR1TriggerReleasesPendingBrewUpdatePreparation(
     #expect(viewModel.updatePreview?.kind == .cask)
     #expect(viewModel.isHomebrewUpdateSheetPresented)
     #expect(operations.invocationCount == 0)
+}
+
+// MARK: M14-C Settings cache clear and read-only Python status
+
+@MainActor
+@Test func m14cSettingsClearRemovesFourDocumentsWithoutScanning() async throws {
+    let root = try appSupportScratchRoot("m14c-clear")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let formulaURL = root.appendingPathComponent("update-metadata-v1.json")
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let npmURL = NpmUpdateMetadataCache(updateCacheURL: formulaURL, now: { now }).fileURL
+    let caskURL = CaskUpdateMetadataCache(updateCacheURL: formulaURL, now: { now }).fileURL
+    let pypiURL = PyPIUpdateMetadataCache(updateCacheURL: formulaURL, now: { now }).fileURL
+    let sentinel = root.appendingPathComponent("sentinel.json")
+    for url in [formulaURL, npmURL, caskURL, pypiURL, sentinel] {
+        try Data("{}".utf8).write(to: url)
+    }
+    let scanner = RecordingScanner()
+    let runner = RecordingManagerRunner(handler: forbiddenManagerHandler())
+    let service = makeService(
+        registryData: registryJSON([
+            RegistryRow(id: "alpha-id", displayName: "Alpha", executableName: "alpha"),
+        ]),
+        pathEntries: [root.path],
+        cacheURL: formulaURL,
+        currentDirectory: root.path,
+        scanner: scanner,
+        runner: runner,
+        clock: { now }
+    )
+    let viewModel = InventoryViewModel(service: service)
+    await viewModel.clearCachedMetadata()
+    #expect(viewModel.cacheClearMessage == "Cached metadata cleared.")
+    #expect(!viewModel.isClearingCachedMetadata)
+    #expect(viewModel.phase == .idle)
+    #expect(scanner.invocationCount == 0)
+    #expect(runner.invocationCount == 0)
+    for url in [formulaURL, npmURL, caskURL, pypiURL] {
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+    }
+    #expect(FileManager.default.fileExists(atPath: sentinel.path))
+
+    await viewModel.clearCachedMetadata()
+    #expect(viewModel.cacheClearMessage == "Cached metadata was already clear.")
+}
+
+@MainActor
+@Test func m14cPythonUpdateStatusOffersNoUpdateOrUninstallAction() throws {
+    let definition = try DetectorDefinition(
+        id: "aider-id",
+        displayName: "Aider",
+        executableName: "aider",
+        extraSearchRoots: [],
+        fixture: nil,
+        category: .aiCodingTool,
+        packages: [try DeclaredPackage(manager: .uvTool, name: "aider-chat")],
+        informationURL: nil,
+        uninstallInstructionsURL: nil,
+        versionQuery: .standard
+    )
+    let entryPath = "/synthetic/bin/aider"
+    let target = "/synthetic/tools/aider-chat/bin/aider"
+    let candidate = PathCandidateObservation(
+        origin: .path(slotIndex: 0, directoryText: "/synthetic/bin"),
+        entryPath: entryPath,
+        kind: .executableSymlink,
+        canonicalTarget: target
+    )
+    let diagnostic = ToolPathDiagnostic(
+        detectedTool: DetectedTool(
+            displayName: "Aider",
+            executableName: "aider",
+            state: .installedAndOnPath,
+            entryPath: entryPath,
+            resolvedPath: target,
+            source: "standalone",
+            version: "0.85.0"
+        ),
+        pathCandidates: [candidate],
+        firstLiveCandidate: candidate,
+        targetGroups: [
+            PathTargetGroup(canonicalTarget: target, entryPaths: [entryPath], firstSlotIndex: 0)
+        ],
+        repeatedPathSlotCount: 0,
+        sameTargetAliasCount: 0,
+        selection: .winner(candidate),
+        shadowedInstallationCount: 0,
+        installationVersions: []
+    )
+    let update = ToolUpdateResult(
+        registryID: definition.id,
+        displayName: definition.displayName,
+        diagnosticIndex: 0,
+        diagnostic: diagnostic,
+        localVersion: "0.85.0",
+        selectedEntryPath: entryPath,
+        selectedTarget: target,
+        selectedKegVersion: nil,
+        managerEntryPath: nil,
+        managerTarget: nil,
+        managerFingerprint: nil,
+        managerCellar: nil,
+        formulaStem: nil,
+        fullFormulaName: nil,
+        pythonContext: PythonUpdateContext(
+            project: "aider-chat",
+            manager: .uvTool,
+            registry: "Public PyPI",
+            interpreterVersion: "3.15.2",
+            installedVersion: "0.85.0",
+            bannerVersion: "0.85.0",
+            provenance: .publicPyPI
+        ),
+        status: .updateAvailable(installed: Version("0.85.0"), latest: Version("0.86.2")),
+        provenance: .freshProbe(observedAt: Date(timeIntervalSince1970: 1_800_000_000))
+    )
+    let entry = InventoryEntry(
+        definition: definition,
+        diagnostic: diagnostic,
+        update: update,
+        ownership: nil
+    )
+    let presentation = ManagementPresentation(entry: entry)
+    #expect(presentation.update == ManagementPresentation.UpdateAffordance.hidden)
+    #expect(presentation.uninstall == ManagementPresentation.UninstallAffordance.hidden)
 }

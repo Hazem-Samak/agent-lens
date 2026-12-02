@@ -27,6 +27,10 @@ public struct SettingsView: View {
 
                 Divider()
 
+                cachedMetadataSection
+
+                Divider()
+
                 environmentSection
 
                 Divider()
@@ -89,8 +93,38 @@ public struct SettingsView: View {
         }
     }
 
-    // MARK: Environment
+    // MARK: Cached metadata
 
+    /// The one explicit cache control. It removes the four owned documents through Core's
+    /// stage-admitted clear; it never starts a scan, query or operation.
+    private var cachedMetadataSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Cached Metadata")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            Text("Clearing removes the Homebrew formula, npm, cask and PyPI update metadata documents. It does not rescan tools or change any installation.")
+                .font(.subheadline)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                Task { await model.clearCachedMetadata() }
+            } label: {
+                Label(
+                    model.isClearingCachedMetadata ? "Clearing..." : "Clear Cached Metadata",
+                    systemImage: "trash"
+                )
+            }
+            .disabled(model.isBusy || model.isClearingCachedMetadata)
+            .accessibilityHint("Removes only Agent Lens update metadata cache documents.")
+            if let message = model.cacheClearMessage {
+                Text(message)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    // MARK: Environment
     private var environmentSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Environment")

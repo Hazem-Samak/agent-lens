@@ -453,6 +453,11 @@ public final class InventoryViewModel {
     /// The most recent update-phase failure. Local diagnostics stay usable beside it.
     public private(set) var updateFailure: Failure?
 
+    /// Settings cache clearing is a short, stage-admitted operation. It never starts a scan or
+    /// query and never clears published observations.
+    public private(set) var isClearingCachedMetadata: Bool = false
+    public private(set) var cacheClearMessage: String?
+
     /// The pending preview, if any. The preparation is opaque authorization evidence; the UI only
     /// reads its preview. npm, formula and cask share this one slot.
     public private(set) var updatePreparation: UpdatePreparationSlot?
@@ -699,6 +704,30 @@ public final class InventoryViewModel {
     /// Refresh: fresh local facts published first, then an M6 probe that bypasses the cache read.
     public func refreshUpdates() async {
         await run(isInitialLaunch: false, isRescan: false, updateMode: .refresh)
+    }
+
+    /// Clear the four owned cache documents. Repeat presses are ignored while the request is in
+    /// flight; success, already-clear and partial/failure outcomes are reported truthfully.
+    public func clearCachedMetadata() async {
+        guard !isClearingCachedMetadata else { return }
+        isClearingCachedMetadata = true
+        cacheClearMessage = nil
+        defer { isClearingCachedMetadata = false }
+
+        let report = await service.clearCachedMetadata()
+        guard report.admitted else {
+            cacheClearMessage = "Another update stage is running; cached metadata was not cleared."
+            return
+        }
+        if report.failed > 0 {
+            let cleared = report.cleared
+            cacheClearMessage = "Cleared \(cleared) cached document\(cleared == 1 ? "" : "s"); "
+                + "\(report.failed) could not be removed."
+        } else if report.cleared == 0 {
+            cacheClearMessage = "Cached metadata was already clear."
+        } else {
+            cacheClearMessage = "Cached metadata cleared."
+        }
     }
 
     /// The only app entry point for explicit read-only ownership verification. It owns the same

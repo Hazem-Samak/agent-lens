@@ -256,6 +256,15 @@ public struct InventoryService: Sendable {
         )
     }
 
+    /// Clear exactly the four owned cache documents through Core's stage-admitted operation. This
+    /// never scans, queries or mutates a tool.
+    public func clearCachedMetadata() async -> PyPICacheClearReport {
+        await UpdateProbeCoordinator.clearCachedMetadata(
+            cacheURL: updateCacheURL,
+            now: clock
+        )
+    }
+
     // MARK: Ownership
 
     /// Explicit, read-only ownership verification for one published entry. The verification uses

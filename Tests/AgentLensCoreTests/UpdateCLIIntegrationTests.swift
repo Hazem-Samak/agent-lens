@@ -1502,3 +1502,151 @@ private func makeCaskCLIScenario(
         "source: Homebrew cask metadata (cask kiro-cli tap homebrew/cask installed 3.2.1; not pinned); checked at"
     ))
 }
+
+// MARK: M14-C Python CLI rendering (no catalogue change, no live PyPI)
+
+private func m14cCLIPythonSubject(banner: String?) throws -> (DetectorDefinition, ToolPathDiagnostic) {
+    let definition = try DetectorDefinition(
+        id: "aider-id",
+        displayName: "Aider",
+        executableName: "aider",
+        extraSearchRoots: [],
+        fixture: nil,
+        category: .aiCodingTool,
+        packages: [try DeclaredPackage(manager: .uvTool, name: "aider-chat")],
+        informationURL: nil,
+        uninstallInstructionsURL: nil,
+        versionQuery: .standard
+    )
+    let entry = "/synthetic/bin/aider"
+    let target = "/synthetic/tools/aider-chat/bin/aider"
+    let candidate = PathCandidateObservation(
+        origin: .path(slotIndex: 0, directoryText: "/synthetic/bin"),
+        entryPath: entry,
+        kind: .executableSymlink,
+        canonicalTarget: target
+    )
+    let detected = DetectedTool(
+        displayName: "Aider",
+        executableName: "aider",
+        state: .installedAndOnPath,
+        entryPath: entry,
+        resolvedPath: target,
+        source: "standalone",
+        version: banner
+    )
+    let diagnostic = ToolPathDiagnostic(
+        detectedTool: detected,
+        pathCandidates: [candidate],
+        firstLiveCandidate: candidate,
+        targetGroups: [
+            PathTargetGroup(canonicalTarget: target, entryPaths: [entry], firstSlotIndex: 0)
+        ],
+        repeatedPathSlotCount: 0,
+        sameTargetAliasCount: 0,
+        selection: .winner(candidate),
+        shadowedInstallationCount: 0,
+        installationVersions: []
+    )
+    return (definition, diagnostic)
+}
+
+@Test func m14cCLIRendersPyPIProvenanceInterpreterReasonAndCount() throws {
+    let (definition, diagnostic) = try m14cCLIPythonSubject(banner: nil)
+    let context = PythonUpdateContext(
+        project: "aider-chat",
+        manager: .uvTool,
+        registry: "Public PyPI",
+        interpreterVersion: "3.15.2",
+        installedVersion: "0.85.0",
+        bannerVersion: nil,
+        provenance: .publicPyPI
+    )
+    let observed = Date(timeIntervalSince1970: 1_800_000_000)
+    let available = ToolUpdateResult(
+        registryID: definition.id,
+        displayName: definition.displayName,
+        diagnosticIndex: 0,
+        diagnostic: diagnostic,
+        localVersion: "0.85.0",
+        selectedEntryPath: "/synthetic/bin/aider",
+        selectedTarget: "/synthetic/tools/aider-chat/bin/aider",
+        selectedKegVersion: nil,
+        managerEntryPath: nil,
+        managerTarget: nil,
+        managerFingerprint: nil,
+        managerCellar: nil,
+        formulaStem: nil,
+        fullFormulaName: nil,
+        pythonContext: context,
+        status: .updateAvailable(installed: Version("0.85.0"), latest: Version("0.86.2")),
+        provenance: .freshProbe(observedAt: observed)
+    )
+    let rendered = UpdateScanRenderer.render(results: [available], mode: .checkUpdates)
+    #expect(rendered.contains("Aider  installed 0.85.0  latest known 0.86.2  update available"))
+    #expect(rendered.contains("source: PyPI Simple JSON metadata"))
+    #expect(rendered.contains("project aider-chat"))
+    #expect(rendered.contains("uv tool"))
+    #expect(rendered.contains("Python 3.15.2"))
+    #expect(rendered.contains("checked at 2027-01-15T08:00:00Z"))
+    #expect(rendered.contains("1 update available"))
+
+    let incompatible = ToolUpdateResult(
+        registryID: definition.id,
+        displayName: definition.displayName,
+        diagnosticIndex: 0,
+        diagnostic: diagnostic,
+        localVersion: "0.86.2",
+        selectedEntryPath: "/synthetic/bin/aider",
+        selectedTarget: "/synthetic/tools/aider-chat/bin/aider",
+        selectedKegVersion: nil,
+        managerEntryPath: nil,
+        managerTarget: nil,
+        managerFingerprint: nil,
+        managerCellar: nil,
+        formulaStem: nil,
+        fullFormulaName: nil,
+        pythonContext: context,
+        status: .unknown(
+            installed: Version("0.86.2"), reason: .pythonInterpreterIncompatible
+        ),
+        provenance: .cache(observedAt: observed)
+    )
+    let unknown = UpdateScanRenderer.render(results: [incompatible], mode: .checkUpdates)
+    #expect(unknown.contains("No newer release was shown to support this Python interpreter"))
+    #expect(!unknown.lowercased().contains("upgrade python"))
+    #expect(unknown.contains("PyPI Simple JSON metadata cache"))
+    #expect(unknown.contains("observed at 2027-01-15T08:00:00Z"))
+
+    let refusalContext = PythonUpdateContext(
+        project: "aider-chat",
+        manager: .uvTool,
+        registry: nil,
+        interpreterVersion: "3.15.2",
+        installedVersion: "0.85.0",
+        bannerVersion: nil,
+        provenance: .customIndex
+    )
+    let refusal = ToolUpdateResult(
+        registryID: definition.id,
+        displayName: definition.displayName,
+        diagnosticIndex: 0,
+        diagnostic: diagnostic,
+        localVersion: "0.85.0",
+        selectedEntryPath: "/synthetic/bin/aider",
+        selectedTarget: "/synthetic/tools/aider-chat/bin/aider",
+        selectedKegVersion: nil,
+        managerEntryPath: nil,
+        managerTarget: nil,
+        managerFingerprint: nil,
+        managerCellar: nil,
+        formulaStem: nil,
+        fullFormulaName: nil,
+        pythonContext: refusalContext,
+        status: .unknown(installed: Version("0.85.0"), reason: .unsupportedRegistry),
+        provenance: .none
+    )
+    let refused = UpdateScanRenderer.render(results: [refusal], mode: .checkUpdates)
+    #expect(refused.contains("Python package is from a custom index; PyPI was not queried"))
+    #expect(!refused.contains("source: PyPI"))
+}

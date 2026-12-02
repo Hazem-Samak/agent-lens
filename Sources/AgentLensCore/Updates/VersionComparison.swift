@@ -41,6 +41,11 @@ public enum VersionComparison {
             let upstream = compare(left.upstream, right.upstream)
             if upstream != .equal { return upstream }
             return compareDigits(left.revision, right.revision)
+        case .pep440:
+            guard let left = PEP440Version(lhs),
+                  let right = PEP440Version(rhs)
+            else { return nil }
+            return PEP440Version.compare(left, right)
         }
     }
 

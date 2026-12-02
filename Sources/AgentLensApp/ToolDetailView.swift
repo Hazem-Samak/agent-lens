@@ -560,11 +560,42 @@ public struct ToolDetailView: View {
                         }
                     }
 
+                    if let python = update.pythonContext {
+                        GridRow(alignment: .top) {
+                            Text("Python Project")
+                                .foregroundColor(.secondary)
+                            Text(python.project)
+                                .fontDesign(.monospaced)
+                        }
+                        GridRow(alignment: .top) {
+                            Text("Python Manager")
+                                .foregroundColor(.secondary)
+                            Text(python.manager.label)
+                        }
+                        GridRow(alignment: .top) {
+                            Text("Python Interpreter")
+                                .foregroundColor(.secondary)
+                            Text(python.interpreterVersion ?? "unknown")
+                                .fontDesign(.monospaced)
+                        }
+                        if let registry = python.registry {
+                            GridRow(alignment: .top) {
+                                Text("Python Registry")
+                                    .foregroundColor(.secondary)
+                                Text(registry)
+                            }
+                        }
+                    }
+
                     if case .unknown(_, let reason) = update.status {
                         GridRow(alignment: .top) {
                             Text("Reason")
                                 .foregroundColor(.secondary)
-                            Text(plainLanguageReason(reason, npm: update.npmPackage != nil))
+                            Text(plainLanguageReason(
+                                reason,
+                                npm: update.npmPackage != nil,
+                                python: update.pythonContext
+                            ))
                                 .foregroundColor(.secondary)
                         }
                     }
@@ -664,6 +695,7 @@ public struct ToolDetailView: View {
     /// accepted label byte-identical.
     private func latestMetadataLabel(_ update: ToolUpdateResult) -> String {
         if update.npmPackage != nil { return "Latest Known npm Metadata" }
+        if update.pythonContext != nil { return "Latest Known PyPI Metadata" }
         if update.caskToken != nil { return "Latest Known Homebrew Cask Metadata" }
         if update.formulaStem != nil { return "Latest Known Homebrew Formula Metadata" }
         return "Latest Known Homebrew Metadata"
@@ -687,7 +719,11 @@ public struct ToolDetailView: View {
         }
     }
 
-    private func plainLanguageReason(_ reason: UnknownReason, npm: Bool = false) -> String {
+    private func plainLanguageReason(
+        _ reason: UnknownReason,
+        npm: Bool = false,
+        python: PythonUpdateContext? = nil
+    ) -> String {
         switch reason {
         case .noRegistry:
             "No registry"
@@ -718,7 +754,16 @@ public struct ToolDetailView: View {
         case .newerThanKnownMetadata:
             "Installed version is newer than known metadata"
         case .unsupportedRegistry:
-            "Unsupported registry"
+            switch python?.provenance {
+            case .customIndex:
+                "Python package is from a custom index; PyPI was not queried"
+            case .nonRegistrySource:
+                "Python package is from a direct or non-registry source; PyPI was not queried"
+            case .unknown:
+                "Python package provenance is unknown; PyPI was not queried"
+            case .publicPyPI, nil:
+                "Unsupported registry"
+            }
         case .unsupportedChannel:
             "Unsupported update channel"
         case .budgetExhausted:
@@ -727,6 +772,8 @@ public struct ToolDetailView: View {
             "Invalid metadata"
         case .queryTimedOut:
             "Metadata query timed out"
+        case .pythonInterpreterIncompatible:
+            "No newer release was shown to support this Python interpreter"
         case .caskTracksLatest:
             "Cask version tracks latest; no comparable latest version"
         case .caskAutoUpdates:
@@ -739,6 +786,20 @@ public struct ToolDetailView: View {
     }
 
     private func provenanceDescription(_ result: ToolUpdateResult) -> String? {
+        if let python = result.pythonContext {
+            var identity = "project \(python.project), \(python.manager.label)"
+            if let interpreter = python.interpreterVersion {
+                identity += ", Python \(interpreter)"
+            }
+            switch result.provenance {
+            case .none:
+                return nil
+            case .freshProbe(let observedAt):
+                return "PyPI Simple JSON metadata (\(identity)); checked at \(formatTimestamp(observedAt))"
+            case .cache(let observedAt):
+                return "PyPI Simple JSON metadata cache (\(identity)); observed at \(formatTimestamp(observedAt))"
+            }
+        }
         if let package = result.npmPackage, let registry = result.npmRegistry, let tag = result.npmTag {
             let identity = "npm package \(package), registry \(registry), tag \(tag); npm version \(result.npmVersion ?? "unknown")"
             switch result.provenance {

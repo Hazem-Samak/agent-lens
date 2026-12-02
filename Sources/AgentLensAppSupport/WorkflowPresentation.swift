@@ -239,6 +239,10 @@ public struct ManagementPresentation: Equatable, Sendable {
                         HomebrewCaskUpdateUnavailableReason.operationNotAccepted.message
                     )
             }
+        } else if case .updateAvailable? = entry.updateStatus,
+                  entry.update?.pythonContext != nil {
+            // A Python status is read-only: it never offers an update action in M14-C.
+            self.update = .hidden
         } else if case .updateAvailable? = entry.updateStatus {
             self.update = .unavailable(Self.newerVersionWithoutManagedUpdate)
         } else {

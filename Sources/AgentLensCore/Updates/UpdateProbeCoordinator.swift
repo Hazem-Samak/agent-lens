@@ -72,6 +72,37 @@ public struct UpdateProbeSubject: Equatable, Sendable {
     public var displayName: String { definition.displayName }
 }
 
+/// Safe, presentation-only Python facts attached to a PyPI update result. It never carries a
+/// receipt, raw URL, credential, proof token or authority to mutate anything.
+public struct PythonUpdateContext: Equatable, Sendable {
+    public let project: String
+    public let manager: PackageManager
+    /// "Public PyPI" only for a sourced public answer; nil for provenance refusals.
+    public let registry: String?
+    public let interpreterVersion: String?
+    public let installedVersion: String
+    public let bannerVersion: String?
+    public let provenance: PythonIndexProvenance
+
+    public init(
+        project: String,
+        manager: PackageManager,
+        registry: String?,
+        interpreterVersion: String?,
+        installedVersion: String,
+        bannerVersion: String?,
+        provenance: PythonIndexProvenance
+    ) {
+        self.project = project
+        self.manager = manager
+        self.registry = registry
+        self.interpreterVersion = interpreterVersion
+        self.installedVersion = installedVersion
+        self.bannerVersion = bannerVersion
+        self.provenance = provenance
+    }
+}
+
 public struct ToolUpdateResult: Equatable, Sendable {
     /// The stable registry identity this result belongs to.
     public let registryID: String
@@ -117,6 +148,8 @@ public struct ToolUpdateResult: Equatable, Sendable {
     /// True when the manager reports the verified cask pinned. Its newer version remains a real
     /// update; the pin is disclosed, not hidden, and never converted into an unknown.
     public let caskPinned: Bool
+    /// M14-C Python presentation facts; nil for every other manager.
+    public let pythonContext: PythonUpdateContext?
     public let status: VersionStatus
     public let provenance: UpdateProvenance
 
@@ -144,6 +177,7 @@ public struct ToolUpdateResult: Equatable, Sendable {
         caskTap: String? = nil,
         caskInstalledVersion: String? = nil,
         caskPinned: Bool = false,
+        pythonContext: PythonUpdateContext? = nil,
         status: VersionStatus,
         provenance: UpdateProvenance
     ) {
@@ -170,6 +204,7 @@ public struct ToolUpdateResult: Equatable, Sendable {
         self.caskTap = caskTap
         self.caskInstalledVersion = caskInstalledVersion
         self.caskPinned = caskPinned
+        self.pythonContext = pythonContext
         self.status = status
         self.provenance = provenance
     }
@@ -188,12 +223,44 @@ public enum UpdateProbeCoordinator {
         /// Declared Homebrew cask tokens for a standalone cask subject; empty for formula/npm.
         let declaredCaskTokens: [String]
         /// The complete selected-executable identity snapshotted BEFORE stage admission for a
-        /// cask subject, so a same-path replacement is caught. nil for formula/npm (their existing
-        /// live-file revalidation is unchanged).
+        /// cask or Python subject, so a same-path replacement is caught. nil for formula/npm (their
+        /// existing live-file revalidation is unchanged).
         let selectedIdentity: ObservedExecutable?
+        /// True when the definition declares a Python manager, so a cask-first route must consult
+        /// the B verifier before using the cask latest path.
+        let hasPython: Bool
 
         var registryID: String { subject.registryID }
         var displayName: String { subject.displayName }
+    }
+
+    /// One Python-declared selection awaiting a B proof and, if provenance allows, a PyPI answer.
+    private struct PythonPending {
+        let index: Int
+        let subject: UpdateProbeSubject
+        let selectedEntryPath: String
+        let observedTarget: String
+        let bannerVersion: String?
+        let selectedIdentity: ObservedExecutable
+
+        var registryID: String { subject.registryID }
+        var displayName: String { subject.displayName }
+    }
+
+    /// A fresh B proof plus the exact identity fields a later re-verification must reproduce.
+    private struct PythonProofSnapshot {
+        let installation: VerifiedInstallation
+        let project: String
+        let installedText: String
+        let installed: PEP440Version?
+        let interpreterRaw: String?
+        let interpreterKey: String?
+        let interpreter: PEP440Version?
+
+        var manager: PackageManager { installation.manager }
+        var managerRoot: String { installation.managerRoot }
+        var installationRoot: String { installation.installationRoot }
+        var selection: InstallationSelectionIdentity { installation.selection }
     }
 
     /// The manager identity captured once at resolution. Every later revalidation compares against
@@ -227,11 +294,14 @@ public enum UpdateProbeCoordinator {
         var pending: [Pending] = []
         var caskPending: [Pending] = []
         var npmPending: [Pending] = []
+        var pythonPending: [PythonPending] = []
 
         // Eligibility, in the brief's fixed order, decided without any process.
         for (index, subject) in subjects.enumerated() {
             let tool = subject.diagnostic.detectedTool
             let localVersion = tool.version.map(Version.init)
+            let definition = subject.definition
+            let source = tool.source
 
             if tool.state == .notInstalled {
                 results[index] = neutral(subject, index, .notInstalled, installed: nil)
@@ -241,21 +311,81 @@ public enum UpdateProbeCoordinator {
                 results[index] = neutral(subject, index, .diagnosticInconsistent, installed: localVersion)
                 continue
             }
-            let source = tool.source
-            guard source == "brew" || source == "npm" || source == "standalone" else {
-                results[index] = neutral(subject, index, .unsupportedSource, installed: localVersion)
+
+            let declaredFormula = definition.packages.contains { $0.manager == .homebrewFormula }
+            let declaredCaskTokens = declaredCaskTokens(definition)
+            let hasPython = definition.packages.contains {
+                $0.manager == .uvTool || $0.manager == .pip
+            }
+
+            if !hasPython {
+                // Existing non-Python behavior is byte-for-byte unchanged.
+                guard source == "brew" || source == "npm" || source == "standalone" else {
+                    results[index] = neutral(subject, index, .unsupportedSource, installed: localVersion)
+                    continue
+                }
+                let caskTokens = source == "standalone" ? declaredCaskTokens : []
+                if source == "standalone", caskTokens.isEmpty {
+                    results[index] = neutral(subject, index, .noRegistry, installed: localVersion)
+                    continue
+                }
+                guard let version = tool.version,
+                      let selection = selectedPair(subject.diagnostic)
+                else {
+                    results[index] = neutral(subject, index, .installedVersionUnavailable, installed: nil)
+                    continue
+                }
+                switch mode {
+                case .localOnly:
+                    results[index] = neutral(subject, index, .notChecked, installed: localVersion)
+                case .offline:
+                    results[index] = neutral(subject, index, .networkUnavailable, installed: localVersion)
+                case .checkUpdates, .refresh:
+                    let selectedIdentity = caskTokens.isEmpty
+                        ? nil
+                        : FileIdentityObserver.observeExecutable(entryPath: selection.entryPath)
+                    if !caskTokens.isEmpty, selectedIdentity == nil {
+                        results[index] = neutral(
+                            subject, index, .identityUnverified, installed: localVersion
+                        )
+                        continue
+                    }
+                    let entry = Pending(
+                        index: index,
+                        subject: subject,
+                        selectedEntryPath: selection.entryPath,
+                        observedTarget: selection.target,
+                        localVersion: version,
+                        declaredCaskTokens: caskTokens,
+                        selectedIdentity: selectedIdentity,
+                        hasPython: false
+                    )
+                    if source == "brew" {
+                        pending.append(entry)
+                    } else if source == "npm" {
+                        npmPending.append(entry)
+                    } else {
+                        caskPending.append(entry)
+                    }
+                }
                 continue
             }
-            // A standalone installation that declares no cask keeps its existing no-registry path.
-            let caskTokens = source == "standalone" ? declaredCaskTokens(subject.definition) : []
-            if source == "standalone", caskTokens.isEmpty {
-                results[index] = neutral(subject, index, .noRegistry, installed: localVersion)
-                continue
-            }
-            guard let version = tool.version,
-                  let selection = selectedPair(subject.diagnostic)
-            else {
+
+            // Python-declared definitions bypass the older unsupported-source/standalone/missing-
+            // banner early returns whenever B's routing could reach a Python verifier. The routing
+            // decision below is not proof; the verifier decides after admission.
+            guard let selection = selectedPair(subject.diagnostic) else {
                 results[index] = neutral(subject, index, .installedVersionUnavailable, installed: nil)
+                continue
+            }
+            let declaredNpm = definition.packages.contains { $0.manager == .npm }
+            let routesNpm = source == "npm" && (declaredNpm || declaredCaskTokens.isEmpty)
+            let routesFormula = source == "brew" && declaredFormula
+            let routesMixedCask = !routesNpm && !routesFormula && !declaredCaskTokens.isEmpty
+            if !routesNpm, !routesFormula, !routesMixedCask,
+               source == "standalone",
+               !hasPythonLayoutProof(selection, executableName: definition.executableName) {
+                results[index] = neutral(subject, index, .noRegistry, installed: localVersion)
                 continue
             }
             switch mode {
@@ -264,39 +394,67 @@ public enum UpdateProbeCoordinator {
             case .offline:
                 results[index] = neutral(subject, index, .networkUnavailable, installed: localVersion)
             case .checkUpdates, .refresh:
-                // Snapshot the selected executable identity BEFORE admission for cask work. A
-                // formula/npm selection keeps its existing live-file revalidation.
-                let selectedIdentity = caskTokens.isEmpty
-                    ? nil
-                    : FileIdentityObserver.observeExecutable(entryPath: selection.entryPath)
-                if !caskTokens.isEmpty, selectedIdentity == nil {
+                if routesNpm || routesFormula {
+                    guard let version = tool.version else {
+                        results[index] = neutral(
+                            subject, index, .installedVersionUnavailable, installed: nil
+                        )
+                        continue
+                    }
+                    let entry = Pending(
+                        index: index,
+                        subject: subject,
+                        selectedEntryPath: selection.entryPath,
+                        observedTarget: selection.target,
+                        localVersion: version,
+                        declaredCaskTokens: [],
+                        selectedIdentity: nil,
+                        hasPython: true
+                    )
+                    if routesNpm {
+                        npmPending.append(entry)
+                    } else {
+                        pending.append(entry)
+                    }
+                    continue
+                }
+                guard let selectedIdentity = FileIdentityObserver.observeExecutable(
+                    entryPath: selection.entryPath
+                ) else {
                     results[index] = neutral(
                         subject, index, .identityUnverified, installed: localVersion
                     )
                     continue
                 }
-                let entry = Pending(
-                    index: index,
-                    subject: subject,
-                    selectedEntryPath: selection.entryPath,
-                    observedTarget: selection.target,
-                    localVersion: version,
-                    declaredCaskTokens: caskTokens,
-                    selectedIdentity: selectedIdentity
-                )
-                if source == "brew" {
-                    pending.append(entry)
-                } else if source == "npm" {
-                    npmPending.append(entry)
+                if routesMixedCask {
+                    caskPending.append(Pending(
+                        index: index,
+                        subject: subject,
+                        selectedEntryPath: selection.entryPath,
+                        observedTarget: selection.target,
+                        localVersion: tool.version ?? "",
+                        declaredCaskTokens: declaredCaskTokens,
+                        selectedIdentity: selectedIdentity,
+                        hasPython: true
+                    ))
                 } else {
-                    caskPending.append(entry)
+                    pythonPending.append(PythonPending(
+                        index: index,
+                        subject: subject,
+                        selectedEntryPath: selection.entryPath,
+                        observedTarget: selection.target,
+                        bannerVersion: tool.version,
+                        selectedIdentity: selectedIdentity
+                    ))
                 }
             }
         }
 
         // Plain/offline runs return here with zero admission, zero cache read/write and zero
         // manager query: eligibility decided every subject without touching the stage gate.
-        guard !pending.isEmpty || !caskPending.isEmpty || !npmPending.isEmpty else {
+        guard !pending.isEmpty || !caskPending.isEmpty || !npmPending.isEmpty
+            || !pythonPending.isEmpty
+        else {
             return finalize(results, subjects)
         }
 
@@ -328,6 +486,14 @@ public enum UpdateProbeCoordinator {
             for entry in pending + caskPending + npmPending {
                 results[entry.index] = neutral(
                     pending: entry, reason, installed: Version(entry.localVersion)
+                )
+            }
+            for entry in pythonPending {
+                results[entry.index] = pythonNeutral(
+                    entry,
+                    reason,
+                    installed: entry.bannerVersion.map(Version.init),
+                    context: nil
                 )
             }
             // Never released here: this run holds no permit, and releasing would free the stage
@@ -366,6 +532,21 @@ public enum UpdateProbeCoordinator {
             }
         }
         if !caskPending.isEmpty {
+            // A mixed cask/Python candidate consults B's cask-first verifier after formula work
+            // and before the cask cache/probe. A verified cask keeps the existing cask path; only
+            // B's two cask-layout refusals can reach its Python verifier.
+            pythonPending.append(contentsOf: await resolveMixedCaskPreflight(
+                caskPending: &caskPending,
+                environment: environment,
+                runner: clipped,
+                currentDirectory: currentDirectory,
+                now: now,
+                uptime: uptime,
+                stageDeadline: stageDeadline,
+                results: &results
+            ))
+        }
+        if !caskPending.isEmpty {
             if let identity = managerIdentity {
                 await resolveCaskBatch(
                     pending: caskPending,
@@ -401,10 +582,55 @@ public enum UpdateProbeCoordinator {
                 results: &results
             )
         }
+        // PyPI runs last, after every other manager, inside the same admitted stage.
+        if !pythonPending.isEmpty {
+            await resolvePythonBatch(
+                pending: pythonPending.sorted { $0.index < $1.index },
+                environment: environment,
+                runner: clipped,
+                stageDeadline: stageDeadline,
+                cacheURL: cacheURL,
+                mode: mode,
+                currentDirectory: currentDirectory,
+                now: now,
+                uptime: uptime,
+                results: &results
+            )
+        }
         // Released exactly once, on every exit and cancellation path: both manager stages return
         // to this point rather than leaving the admitted stage early.
         await gate.release()
         return finalize(results, subjects)
+    }
+
+    /// Remove exactly the four owned cache documents under the same in-process stage admission as
+    /// Check/Refresh. Missing documents count as already clear; no scan, query or operation is
+    /// triggered and no directory is removed.
+    public static func clearCachedMetadata(
+        cacheURL: URL,
+        now: @escaping @Sendable () -> Date
+    ) async -> PyPICacheClearReport {
+        let gate = UpdateStageAdmissionGate.shared
+        let id = UUID()
+        let acquired = await gate.acquire(
+            id: id, waitNanos: Self.stageAdmissionWaitNanoseconds
+        )
+        guard acquired else {
+            return PyPICacheClearReport(
+                admitted: false, cleared: 0, alreadyClear: 0, failed: 0
+            )
+        }
+        guard !Task.isCancelled else {
+            await gate.release()
+            return PyPICacheClearReport(
+                admitted: false, cleared: 0, alreadyClear: 0, failed: 0
+            )
+        }
+        let report = PyPIUpdateMetadataCache.clearOwnedDocuments(
+            cacheURL: cacheURL, now: now
+        )
+        await gate.release()
+        return report
     }
 
     // MARK: Batch resolution
@@ -1258,6 +1484,594 @@ public enum UpdateProbeCoordinator {
                 environment: environment,
                 timeout: min(timeout, remainingSeconds)
             )
+        }
+    }
+
+    // MARK: Python stage
+
+    /// Positive local Python layout evidence from B's own bounded helper. This is only used to
+    /// preserve the old `.noRegistry` result for an unrelated standalone executable; it is not a
+    /// substitute for B's routing or proof.
+    private static func hasPythonLayoutProof(
+        _ selection: (entryPath: String, target: String),
+        executableName: String
+    ) -> Bool {
+        let environmentRoot = URL(fileURLWithPath: selection.target)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .standardizedFileURL.path
+        guard environmentRoot.hasPrefix("/"),
+              FileIdentityObserver.isExactDescendant(
+                selection.target,
+                of: environmentRoot,
+                components: ["bin", executableName]
+              ),
+              let identity = PythonProofSupport.observePlainDirectory(environmentRoot)
+        else { return false }
+        return PythonProofSupport.hasPythonLayoutEvidence(identity)
+    }
+
+    private static func pythonSelectionIsLive(_ entry: PythonPending) -> Bool {
+        FileIdentityObserver.observeExecutable(entryPath: entry.selectedEntryPath)
+            == entry.selectedIdentity
+    }
+
+    private static func verifyPythonOwnership(
+        definition: DetectorDefinition,
+        diagnostic: ToolPathDiagnostic,
+        environment: ShellEnvironment,
+        runner: UpdateCommandRunner,
+        currentDirectory: String,
+        now: @escaping @Sendable () -> Date
+    ) async -> InstallationOwnershipResult {
+        await InstallationOwnershipVerifier.verify(
+            definition: definition,
+            diagnostic: diagnostic,
+            environment: environment,
+            runner: runner,
+            currentDirectory: currentDirectory,
+            now: now
+        )
+    }
+
+    /// A proof is usable only for the exact declared manager/package, the exact selection, a bound
+    /// Python environment, and the installed METADATA version.
+    private static func makePythonSnapshot(
+        _ result: InstallationOwnershipResult,
+        entry: PythonPending
+    ) -> PythonProofSnapshot? {
+        guard case .verified(let installation) = result.outcome,
+              let python = installation.pythonEnvironment,
+              installation.manager == .uvTool || installation.manager == .pip,
+              installation.selection.entryPath == entry.selectedEntryPath,
+              installation.selection.canonicalTarget == entry.observedTarget,
+              installation.selection.fingerprint == entry.selectedIdentity.fingerprint,
+              entry.subject.definition.packages.contains(where: {
+                  $0.manager == installation.manager
+                      && PythonPackageIdentity.normalized($0.name)
+                          == PythonPackageIdentity.normalized(installation.packageName)
+              })
+        else { return nil }
+        let installed = PEP440Version(python.installedVersion)
+        return PythonProofSnapshot(
+            installation: installation,
+            project: PythonPackageIdentity.normalized(installation.packageName),
+            installedText: python.installedVersion,
+            installed: installed,
+            interpreterRaw: python.interpreterVersion,
+            interpreterKey: PyPIUpdateProbe.interpreterCacheKey(python.interpreterVersion),
+            interpreter: PyPIUpdateProbe.interpreterVersion(python.interpreterVersion)
+        )
+    }
+
+    private static func pythonProofStillMatches(
+        _ snapshot: PythonProofSnapshot,
+        _ entry: PythonPending,
+        _ result: InstallationOwnershipResult
+    ) -> Bool {
+        guard case .verified(let current) = result.outcome,
+              current == snapshot.installation,
+              current.pythonEnvironment?.indexProvenance == .publicPyPI,
+              pythonSelectionIsLive(entry)
+        else { return false }
+        return true
+    }
+
+    private static func pythonUnknownReason(_ result: InstallationOwnershipResult) -> UnknownReason {
+        guard case .unknown(let reason) = result.outcome else { return .probeFailed }
+        switch reason {
+        case .notInstalled: return .notInstalled
+        case .inconsistentSelection: return .diagnosticInconsistent
+        case .managerUnavailable: return .managerUnavailable
+        case .managerQueryFailed, .invalidManagerOutput: return .probeFailed
+        case .unsupportedSource, .noDeclaredPackage, .noMatchingPackage, .unsupportedCask,
+             .unsupportedInstallationLayout, .managerRootMismatch:
+            return .unsupportedSource
+        case .cancelled: return .probeFailed
+        case .selectionUnavailable, .ambiguousOwnership, .packageNotInstalled, .packagePathUnsafe,
+             .manifestMissing, .manifestUnreadable, .manifestTooLarge, .manifestInvalid,
+             .packageNameMismatch, .executableNotDeclared, .executableOutsidePackage,
+             .manifestExecutableMismatch, .managerEntryMismatch, .selectedExecutableChanged,
+             .managerChanged, .proofChanged, .formulaRecordMismatch, .selectedKegNotInstalled,
+             .selectedKegNotConfirmed, .caskRecordMismatch, .caskTokenRenamed,
+             .selectedCaskNotInstalled, .selectedCaskNotConfirmed, .caskArtifactUnlinked,
+             .tooManyDeclaredCasks:
+            return .identityUnverified
+        }
+    }
+
+    private static func pythonProbeReason(_ failure: PyPIProbeFailure) -> UnknownReason {
+        switch failure {
+        case .rateLimited: .rateLimited
+        case .queryTimedOut: .queryTimedOut
+        case .probeFailed: .probeFailed
+        case .metadataInvalid: .metadataInvalid
+        }
+    }
+
+    private static func pythonCacheKey(project: String, interpreter: String?) -> String {
+        "\(project)\u{0}\(interpreter ?? "\u{1}")"
+    }
+
+    private static func pythonContext(
+        _ snapshot: PythonProofSnapshot,
+        bannerVersion: String?,
+        registry: String?,
+        provenance: PythonIndexProvenance
+    ) -> PythonUpdateContext {
+        PythonUpdateContext(
+            project: snapshot.project,
+            manager: snapshot.manager,
+            registry: registry,
+            interpreterVersion: snapshot.interpreterRaw,
+            installedVersion: snapshot.installedText,
+            bannerVersion: bannerVersion,
+            provenance: provenance
+        )
+    }
+
+    private static func pythonNeutral(
+        _ entry: PythonPending,
+        _ reason: UnknownReason,
+        installed: Version?,
+        context: PythonUpdateContext?
+    ) -> ToolUpdateResult {
+        ToolUpdateResult(
+            registryID: entry.registryID,
+            displayName: entry.displayName,
+            diagnosticIndex: entry.index,
+            diagnostic: entry.subject.diagnostic,
+            localVersion: installed?.text ?? entry.bannerVersion,
+            selectedEntryPath: entry.selectedEntryPath,
+            selectedTarget: entry.observedTarget,
+            selectedKegVersion: nil,
+            managerEntryPath: nil,
+            managerTarget: nil,
+            managerFingerprint: nil,
+            managerCellar: nil,
+            formulaStem: nil,
+            fullFormulaName: nil,
+            pythonContext: context,
+            status: .unknown(installed: installed, reason: reason),
+            provenance: .none
+        )
+    }
+
+    private static func pythonStatus(
+        _ outcome: PyPISelectionOutcome,
+        installed: Version
+    ) -> VersionStatus {
+        switch outcome {
+        case .updateAvailable(let latest):
+            return .updateAvailable(installed: installed, latest: Version(latest))
+        case .upToDate(let latest):
+            return .upToDate(installed: installed, latest: Version(latest))
+        case .newerThanKnownMetadata:
+            return .unknown(installed: installed, reason: .newerThanKnownMetadata)
+        case .pythonInterpreterIncompatible:
+            return .unknown(installed: installed, reason: .pythonInterpreterIncompatible)
+        case .metadataInvalid:
+            return .unknown(installed: installed, reason: .metadataInvalid)
+        }
+    }
+
+    private static func pythonSourcedResult(
+        _ entry: PythonPending,
+        _ snapshot: PythonProofSnapshot,
+        status: VersionStatus,
+        provenance: UpdateProvenance
+    ) -> ToolUpdateResult {
+        ToolUpdateResult(
+            registryID: entry.registryID,
+            displayName: entry.displayName,
+            diagnosticIndex: entry.index,
+            diagnostic: entry.subject.diagnostic,
+            localVersion: snapshot.installedText,
+            selectedEntryPath: entry.selectedEntryPath,
+            selectedTarget: entry.observedTarget,
+            selectedKegVersion: nil,
+            managerEntryPath: snapshot.installation.managerEntryPath,
+            managerTarget: snapshot.installation.managerTarget,
+            managerFingerprint: nil,
+            managerCellar: nil,
+            formulaStem: nil,
+            fullFormulaName: nil,
+            pythonContext: pythonContext(
+                snapshot,
+                bannerVersion: entry.bannerVersion,
+                registry: "Public PyPI",
+                provenance: .publicPyPI
+            ),
+            status: status,
+            provenance: provenance
+        )
+    }
+
+    /// B's cask-first verifier is consulted for a mixed cask/Python candidate after formula work
+    /// and before the cask cache/probe. A verified cask stays on the existing cask path; a verified
+    /// Python installation is deferred to the Python pass. Every other answer is neutral.
+    private static func resolveMixedCaskPreflight(
+        caskPending: inout [Pending],
+        environment: ShellEnvironment,
+        runner: UpdateCommandRunner,
+        currentDirectory: String,
+        now: @escaping @Sendable () -> Date,
+        uptime: @escaping @Sendable () -> UInt64,
+        stageDeadline: UInt64,
+        results: inout [ToolUpdateResult?]
+    ) async -> [PythonPending] {
+        var caskOnly: [Pending] = []
+        var python: [PythonPending] = []
+        let deadlineExhausted = { uptime() >= stageDeadline && !Task.isCancelled }
+
+        for entry in caskPending {
+            guard entry.hasPython else {
+                caskOnly.append(entry)
+                continue
+            }
+            if Task.isCancelled {
+                results[entry.index] = neutral(
+                    pending: entry, .probeFailed, installed: Version(entry.localVersion)
+                )
+                continue
+            }
+            if deadlineExhausted() {
+                results[entry.index] = neutral(
+                    pending: entry, .budgetExhausted, installed: Version(entry.localVersion)
+                )
+                continue
+            }
+            guard let identity = entry.selectedIdentity,
+                  FileIdentityObserver.observeExecutable(entryPath: identity.entryPath) == identity
+            else {
+                results[entry.index] = neutral(
+                    pending: entry, .identityUnverified, installed: Version(entry.localVersion)
+                )
+                continue
+            }
+
+            let proof = await verifyPythonOwnership(
+                definition: entry.subject.definition,
+                diagnostic: entry.subject.diagnostic,
+                environment: environment,
+                runner: runner,
+                currentDirectory: currentDirectory,
+                now: now
+            )
+            if Task.isCancelled {
+                results[entry.index] = neutral(
+                    pending: entry, .probeFailed, installed: Version(entry.localVersion)
+                )
+                continue
+            }
+            if deadlineExhausted() {
+                results[entry.index] = neutral(
+                    pending: entry, .budgetExhausted, installed: Version(entry.localVersion)
+                )
+                continue
+            }
+            guard case .verified(let installation) = proof.outcome else {
+                results[entry.index] = neutral(
+                    pending: entry,
+                    pythonUnknownReason(proof),
+                    installed: Version(entry.localVersion)
+                )
+                continue
+            }
+            if installation.manager == .homebrewCask {
+                guard !entry.localVersion.isEmpty else {
+                    results[entry.index] = neutral(
+                        pending: entry, .installedVersionUnavailable,
+                        installed: Version(entry.localVersion)
+                    )
+                    continue
+                }
+                caskOnly.append(entry)
+                continue
+            }
+            let pythonEntry = PythonPending(
+                index: entry.index,
+                subject: entry.subject,
+                selectedEntryPath: entry.selectedEntryPath,
+                observedTarget: entry.observedTarget,
+                bannerVersion: entry.localVersion.isEmpty ? nil : entry.localVersion,
+                selectedIdentity: identity
+            )
+            guard makePythonSnapshot(proof, entry: pythonEntry) != nil else {
+                results[entry.index] = neutral(
+                    pending: entry, .unsupportedSource, installed: Version(entry.localVersion)
+                )
+                continue
+            }
+            python.append(pythonEntry)
+        }
+        caskPending = caskOnly
+        return python
+    }
+
+    private static func resolvePythonBatch(
+        pending: [PythonPending],
+        environment: ShellEnvironment,
+        runner: UpdateCommandRunner,
+        stageDeadline: UInt64,
+        cacheURL: URL,
+        mode: UpdateProbeMode,
+        currentDirectory: String,
+        now: @escaping @Sendable () -> Date,
+        uptime: @escaping @Sendable () -> UInt64,
+        results: inout [ToolUpdateResult?]
+    ) async {
+        let cache = PyPIUpdateMetadataCache(updateCacheURL: cacheURL, now: now)
+        let deadlineExhausted = { uptime() >= stageDeadline && !Task.isCancelled }
+        var shared: [String: (facts: PyPIProjectFacts, provenance: UpdateProvenance)] = [:]
+        var persistedKeys = Set<String>()
+
+        for entry in pending {
+            if Task.isCancelled {
+                results[entry.index] = pythonNeutral(
+                    entry, .probeFailed, installed: entry.bannerVersion.map(Version.init),
+                    context: nil
+                )
+                continue
+            }
+            if deadlineExhausted() {
+                results[entry.index] = pythonNeutral(
+                    entry, .budgetExhausted, installed: entry.bannerVersion.map(Version.init),
+                    context: nil
+                )
+                continue
+            }
+            guard pythonSelectionIsLive(entry) else {
+                results[entry.index] = pythonNeutral(
+                    entry, .identityUnverified, installed: entry.bannerVersion.map(Version.init),
+                    context: nil
+                )
+                continue
+            }
+
+            // Fresh B proof BEFORE any PyPI cache read or request. This is the first of the two
+            // bounded proof queries every subject performs.
+            let firstProof = await verifyPythonOwnership(
+                definition: entry.subject.definition,
+                diagnostic: entry.subject.diagnostic,
+                environment: environment,
+                runner: runner,
+                currentDirectory: currentDirectory,
+                now: now
+            )
+            if Task.isCancelled {
+                results[entry.index] = pythonNeutral(
+                    entry, .probeFailed, installed: entry.bannerVersion.map(Version.init),
+                    context: nil
+                )
+                continue
+            }
+            if deadlineExhausted() {
+                results[entry.index] = pythonNeutral(
+                    entry, .budgetExhausted, installed: entry.bannerVersion.map(Version.init),
+                    context: nil
+                )
+                continue
+            }
+            guard pythonSelectionIsLive(entry) else {
+                results[entry.index] = pythonNeutral(
+                    entry, .identityUnverified, installed: entry.bannerVersion.map(Version.init),
+                    context: nil
+                )
+                continue
+            }
+            guard let snapshot = makePythonSnapshot(firstProof, entry: entry),
+                  let python = snapshot.installation.pythonEnvironment
+            else {
+                results[entry.index] = pythonNeutral(
+                    entry,
+                    pythonUnknownReason(firstProof),
+                    installed: entry.bannerVersion.map(Version.init),
+                    context: nil
+                )
+                continue
+            }
+
+            // Invalid/unsupported installed versions and channels refuse before PyPI I/O.
+            guard let installed = snapshot.installed, !installed.hasLocal else {
+                results[entry.index] = pythonNeutral(
+                    entry, .unsupportedVersion,
+                    installed: Version(snapshot.installedText),
+                    context: pythonContext(
+                        snapshot, bannerVersion: entry.bannerVersion, registry: nil,
+                        provenance: python.indexProvenance
+                    )
+                )
+                continue
+            }
+            guard !installed.isPrerelease else {
+                results[entry.index] = pythonNeutral(
+                    entry, .unsupportedChannel,
+                    installed: Version(snapshot.installedText),
+                    context: pythonContext(
+                        snapshot, bannerVersion: entry.bannerVersion, registry: nil,
+                        provenance: python.indexProvenance
+                    )
+                )
+                continue
+            }
+            guard python.indexProvenance == .publicPyPI else {
+                results[entry.index] = pythonNeutral(
+                    entry, .unsupportedRegistry,
+                    installed: Version(snapshot.installedText),
+                    context: pythonContext(
+                        snapshot, bannerVersion: entry.bannerVersion, registry: nil,
+                        provenance: python.indexProvenance
+                    )
+                )
+                continue
+            }
+
+            let key = pythonCacheKey(
+                project: snapshot.project, interpreter: snapshot.interpreterKey
+            )
+            let facts: PyPIProjectFacts
+            let provenance: UpdateProvenance
+            if Task.isCancelled || deadlineExhausted() {
+                results[entry.index] = pythonNeutral(
+                    entry, Task.isCancelled ? .probeFailed : .budgetExhausted,
+                    installed: Version(snapshot.installedText), context: nil
+                )
+                continue
+            }
+            if let sharedFacts = shared[key] {
+                facts = sharedFacts.facts
+                provenance = sharedFacts.provenance
+            } else if mode == .checkUpdates,
+                      let cached = cache.lookup(
+                          project: snapshot.project, interpreter: snapshot.interpreterKey
+                      ) {
+                facts = cached.facts
+                provenance = .cache(observedAt: cached.observedAt)
+            } else {
+                if Task.isCancelled || deadlineExhausted() {
+                    results[entry.index] = pythonNeutral(
+                        entry,
+                        Task.isCancelled ? .probeFailed : .budgetExhausted,
+                        installed: Version(snapshot.installedText),
+                        context: nil
+                    )
+                    continue
+                }
+                let result = await PyPIUpdateProbe.fetch(
+                    project: snapshot.project, runner: runner
+                )
+                if Task.isCancelled {
+                    results[entry.index] = pythonNeutral(
+                        entry, .probeFailed, installed: Version(snapshot.installedText),
+                        context: nil
+                    )
+                    continue
+                }
+                if deadlineExhausted() {
+                    results[entry.index] = pythonNeutral(
+                        entry, .budgetExhausted, installed: Version(snapshot.installedText),
+                        context: nil
+                    )
+                    continue
+                }
+                switch result {
+                case .failure(let failure):
+                    results[entry.index] = pythonNeutral(
+                        entry, pythonProbeReason(failure),
+                        installed: Version(snapshot.installedText),
+                        context: pythonContext(
+                            snapshot, bannerVersion: entry.bannerVersion, registry: nil,
+                            provenance: .publicPyPI
+                        )
+                    )
+                    continue
+                case .facts(let value):
+                    facts = value
+                    let observedAt = now()
+                    provenance = .freshProbe(observedAt: observedAt)
+                    shared[key] = (facts: value, provenance: provenance)
+                }
+            }
+
+            // After any cache hit, shared observation or network await, rerun B's bounded
+            // verification and compare the complete proof before publishing or persisting.
+            if Task.isCancelled || deadlineExhausted() {
+                results[entry.index] = pythonNeutral(
+                    entry, Task.isCancelled ? .probeFailed : .budgetExhausted,
+                    installed: Version(snapshot.installedText), context: nil
+                )
+                continue
+            }
+            let secondProof = await verifyPythonOwnership(
+                definition: entry.subject.definition,
+                diagnostic: entry.subject.diagnostic,
+                environment: environment,
+                runner: runner,
+                currentDirectory: currentDirectory,
+                now: now
+            )
+            if Task.isCancelled {
+                results[entry.index] = pythonNeutral(
+                    entry, .probeFailed, installed: Version(snapshot.installedText),
+                    context: nil
+                )
+                continue
+            }
+            if deadlineExhausted() {
+                results[entry.index] = pythonNeutral(
+                    entry, .budgetExhausted, installed: Version(snapshot.installedText),
+                    context: nil
+                )
+                continue
+            }
+            guard pythonProofStillMatches(snapshot, entry, secondProof) else {
+                results[entry.index] = pythonNeutral(
+                    entry, .identityUnverified, installed: Version(snapshot.installedText),
+                    context: nil
+                )
+                continue
+            }
+            let outcome = PyPIUpdateProbe.evaluate(
+                installed: installed,
+                interpreter: snapshot.interpreter,
+                facts: facts
+            )
+            if Task.isCancelled || deadlineExhausted() {
+                results[entry.index] = pythonNeutral(
+                    entry, Task.isCancelled ? .probeFailed : .budgetExhausted,
+                    installed: Version(snapshot.installedText), context: nil
+                )
+                continue
+            }
+            guard pythonSelectionIsLive(entry) else {
+                results[entry.index] = pythonNeutral(
+                    entry, .identityUnverified, installed: Version(snapshot.installedText),
+                    context: nil
+                )
+                continue
+            }
+
+            let status = pythonStatus(outcome, installed: Version(snapshot.installedText))
+            results[entry.index] = pythonSourcedResult(
+                entry, snapshot, status: status, provenance: provenance
+            )
+
+            // Keep persistence within this subject's second proof, before another subject awaits.
+            if outcome != .metadataInvalid, case .freshProbe(let observedAt) = provenance,
+               !persistedKeys.contains(key) {
+                let value = PyPICachedFacts(
+                    project: snapshot.project,
+                    interpreter: snapshot.interpreterKey,
+                    observedAt: observedAt,
+                    facts: facts
+                )
+                if cache.save([value], whileCurrent: {
+                    !Task.isCancelled && !deadlineExhausted() && pythonSelectionIsLive(entry)
+                }) {
+                    persistedKeys.insert(key)
+                }
+            }
         }
     }
 

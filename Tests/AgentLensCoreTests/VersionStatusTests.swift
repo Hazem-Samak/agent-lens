@@ -47,3 +47,24 @@ import Testing
     )
     #expect(status == .unknown(installed: Version("2024-01-01"), reason: .unsupportedVersion))
 }
+
+// M14-C — PEP 440 status and the Python interpreter-specific reason.
+
+@Test func pep440StatusIgnoresEquivalentSpellingsAndWhitespace() {
+    let status = VersionStatus.evaluate(
+        installed: Version("1.2"),
+        latest: Version(" v1.2.0 "),
+        scheme: .pep440
+    )
+    #expect(status == .upToDate(installed: Version("1.2"), latest: Version(" v1.2.0 ")))
+}
+
+@Test func pythonInterpreterIncompatibleIsDistinctAndNeutral() {
+    let status = VersionStatus.unknown(
+        installed: Version("0.86.2"), reason: .pythonInterpreterIncompatible
+    )
+    #expect(status.isVerifiedComparison == false)
+    #expect(status == .unknown(
+        installed: Version("0.86.2"), reason: .pythonInterpreterIncompatible
+    ))
+}

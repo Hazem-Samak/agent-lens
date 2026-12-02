@@ -95,3 +95,14 @@ import Testing
     #expect(upstream?.upstreamText == "0.162.1")
     #expect(VersionComparison.ordering("0.162.1", "0.162.1", scheme: .semanticVersion) == .equal)
 }
+
+// MARK: PEP 440 scheme (M14-C)
+
+@Test func pep440SchemeOrdersAndRejectsUnsupportedText() {
+    #expect(VersionComparison.ordering("0.86.2a1", "0.86.2", scheme: .pep440) == .older)
+    #expect(VersionComparison.ordering("0.86.2", "0.86.2", scheme: .pep440) == .equal)
+    #expect(VersionComparison.ordering("1!1.0", "9.9.9", scheme: .pep440) == .newer)
+    #expect(VersionComparison.ordering("1.0", "1.0.0", scheme: .pep440) == .equal)
+    #expect(VersionComparison.ordering("not a version", "1.0", scheme: .pep440) == nil)
+    #expect(VersionComparison.ordering("1.0", "not a version", scheme: .pep440) == nil)
+}
