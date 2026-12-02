@@ -333,6 +333,8 @@ public struct ToolDetailView: View {
                 .fixedSize(horizontal: false, vertical: true)
         case .prepareFormulaUninstall, .prepareCaskUninstall:
             brewUninstallAffordance(entry, affordance: affordance)
+        case .prepareUvToolUninstall:
+            uvToolUninstallAffordance(entry)
         case .unavailable(let text), .needsVerification(let text):
             Text(text)
                 .font(.caption)
@@ -375,6 +377,32 @@ public struct ToolDetailView: View {
         )
         // Preview first, result afterwards: the confirmation shows the exact command and its
         // effects, and only a completed removal shows its output and the post-removal PATH delta.
+        Text("Prepares an exact preview of the reviewed command and its effects for confirmation. The removal's output and the post-removal PATH delta appear when it finishes.")
+            .font(.caption)
+            .foregroundColor(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// The uv tool Uninstall control. The preview (not this control) carries the verified identity,
+    /// the exact argv and every receipt-declared shim it may remove.
+    @ViewBuilder
+    private func uvToolUninstallAffordance(_ entry: InventoryEntry) -> some View {
+        if let verified = entry.ownership?.verifiedInstallation {
+            Text("Verified uv tool: \(verified.packageName)")
+                .font(.subheadline)
+                .foregroundColor(.secondary)
+        }
+        Button(role: .destructive) {
+            onPrepareUninstall()
+        } label: {
+            Label(isPreparingUninstall ? "Preparing Uninstall..." : "Uninstall...",
+                  systemImage: "trash")
+        }
+        .disabled(isBusy)
+        .accessibilityLabel("Uninstall uv tool package \(entry.definition.displayName)")
+        .accessibilityHint(
+            "Prepares an exact preview of the uv tool uninstall, including every receipt-declared shim, before anything is removed."
+        )
         Text("Prepares an exact preview of the reviewed command and its effects for confirmation. The removal's output and the post-removal PATH delta appear when it finishes.")
             .font(.caption)
             .foregroundColor(.secondary)
@@ -663,6 +691,25 @@ public struct ToolDetailView: View {
                 isCask
                     ? "Prepares an exact preview of the reviewed Homebrew cask update before anything is changed."
                     : "Prepares an exact preview of the reviewed Homebrew formula update before anything is changed."
+            )
+        case .prepareUvToolUpdate:
+            if let verified = entry.ownership?.verifiedInstallation {
+                Text("Verified uv tool: \(verified.packageName)")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+            }
+            Button {
+                onPrepareUpdate()
+            } label: {
+                Label(isPreparingUpdate ? "Preparing Update..." : "Prepare Update...",
+                      systemImage: "arrow.down.circle")
+            }
+            .disabled(isBusy)
+            .accessibilityLabel(
+                "Prepare uv tool update for \(entry.definition.displayName)"
+            )
+            .accessibilityHint(
+                "Prepares an exact preview of the reviewed uv tool upgrade, including the verified base interpreter it reuses, before anything is changed."
             )
         case .unavailable(let text):
             Text(text)

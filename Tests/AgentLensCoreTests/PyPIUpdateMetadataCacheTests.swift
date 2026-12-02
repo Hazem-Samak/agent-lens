@@ -210,3 +210,83 @@ private final class CacheClock: @unchecked Sendable {
     #expect(!FileManager.default.fileExists(atPath: pypiURL.path))
     #expect(try Data(contentsOf: target) == Data("sentinel".utf8))
 }
+
+// MARK: - M14-F project eviction
+
+@Test func pypiCacheEvictionRemovesOnlyTheAffectedProjectAndKeepsOtherFacts() throws {
+    let root = try cacheScratchRoot("evict")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let cacheURL = root.appendingPathComponent("update-metadata-v1.json")
+    let cache = PyPIUpdateMetadataCache(updateCacheURL: cacheURL, now: { now })
+    #expect(cache.save([
+        cached(project: "aider-chat", interpreter: "3.15.2", observedAt: now),
+        cached(project: "aider-chat", interpreter: "3.12.4", observedAt: now),
+        cached(project: "hermes-agent", interpreter: "3.15.2", observedAt: now),
+    ]))
+    // Another manager's document is not the target and is preserved byte for byte.
+    let npmURL = NpmUpdateMetadataCache(updateCacheURL: cacheURL, now: { now }).fileURL
+    try Data("npm-sentinel".utf8).write(to: npmURL)
+
+    #expect(cache.evictProject("Aider_Chat"))
+    #expect(cache.lookup(project: "aider-chat", interpreter: "3.15.2") == nil)
+    #expect(cache.lookup(project: "aider-chat", interpreter: "3.12.4") == nil)
+    #expect(cache.lookup(project: "hermes-agent", interpreter: "3.15.2") != nil)
+    #expect(try Data(contentsOf: npmURL) == Data("npm-sentinel".utf8))
+
+    // Evicting a project with no cached facts is a successful no-op.
+    #expect(cache.evictProject("third-project"))
+    #expect(cache.lookup(project: "hermes-agent", interpreter: "3.15.2") != nil)
+
+    // A missing document has nothing to evict.
+    let absentRoot = try cacheScratchRoot("evict-absent")
+    defer { try? FileManager.default.removeItem(at: absentRoot) }
+    let absentURL = absentRoot.appendingPathComponent("update-metadata-v1.json")
+    let absent = PyPIUpdateMetadataCache(updateCacheURL: absentURL, now: { now })
+    #expect(absent.evictProject("aider-chat"))
+}
+
+@Test func pypiCacheEvictionNeverFollowsALeafSymlinkAndLeavesAnInvalidDocumentAlone() throws {
+    let root = try cacheScratchRoot("evict-symlink")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let cacheURL = root.appendingPathComponent("update-metadata-v1.json")
+    let symlinked = PyPIUpdateMetadataCache(updateCacheURL: cacheURL, now: { now })
+    let symlinkedDocument = symlinked.fileURL
+    let target = root.appendingPathComponent("elsewhere.json")
+    try Data("sentinel".utf8).write(to: target)
+    try FileManager.default.createSymbolicLink(
+        atPath: symlinkedDocument.path, withDestinationPath: target.path
+    )
+    #expect(symlinked.lookup(project: "aider-chat", interpreter: "3.15.2") == nil)
+    // A symlinked document is not read; eviction cannot prove what it holds, so it reports failure
+    // and writes nothing through the link.
+    #expect(!symlinked.evictProject("aider-chat"))
+    #expect(try Data(contentsOf: target) == Data("sentinel".utf8))
+
+    // A real document replaced by a leaf symlink is likewise never written through.
+    let realRoot = try cacheScratchRoot("evict-symlink-real")
+    defer { try? FileManager.default.removeItem(at: realRoot) }
+    let realURL = realRoot.appendingPathComponent("update-metadata-v1.json")
+    let cache = PyPIUpdateMetadataCache(updateCacheURL: realURL, now: { now })
+    #expect(cache.save([cached(observedAt: now)]))
+    let documentURL = cache.fileURL
+    let redirect = realRoot.appendingPathComponent("redirect.json")
+    try Data("redirect-sentinel".utf8).write(to: redirect)
+    try FileManager.default.removeItem(at: documentURL)
+    try FileManager.default.createSymbolicLink(
+        atPath: documentURL.path, withDestinationPath: redirect.path
+    )
+    #expect(!cache.evictProject("aider-chat"))
+    #expect(try Data(contentsOf: redirect) == Data("redirect-sentinel".utf8))
+
+    // An invalid document is left untouched rather than rewritten from a guess.
+    let invalidRoot = try cacheScratchRoot("evict-invalid")
+    defer { try? FileManager.default.removeItem(at: invalidRoot) }
+    let invalidURL = invalidRoot.appendingPathComponent("update-metadata-v1.json")
+    let invalid = PyPIUpdateMetadataCache(updateCacheURL: invalidURL, now: { now })
+    let invalidDocument = invalid.fileURL
+    try Data("{".utf8).write(to: invalidDocument)
+    #expect(!invalid.evictProject("aider-chat"))
+    #expect(try Data(contentsOf: invalidDocument) == Data("{".utf8))
+}

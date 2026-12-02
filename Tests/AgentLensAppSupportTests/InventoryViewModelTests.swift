@@ -2730,7 +2730,7 @@ private func assertEveryR1TriggerReleasesPendingBrewUpdatePreparation(
 }
 
 @MainActor
-@Test func m14cPythonUpdateStatusOffersNoUpdateOrUninstallAction() throws {
+@Test func m14fPythonUpdateStatusWithoutAGrantOffersNoArmedAction() throws {
     let definition = try DetectorDefinition(
         id: "aider-id",
         displayName: "Aider",
@@ -2806,6 +2806,295 @@ private func assertEveryR1TriggerReleasesPendingBrewUpdatePreparation(
         ownership: nil
     )
     let presentation = ManagementPresentation(entry: entry)
-    #expect(presentation.update == ManagementPresentation.UpdateAffordance.hidden)
-    #expect(presentation.uninstall == ManagementPresentation.UninstallAffordance.hidden)
+    // The C result is real, but this definition has no D-021 grant: the native surface states the
+    // refusal and offers no armed control. A verified pip copy (or a declaration with no proof)
+    // still never gains one.
+    #expect(
+        presentation.update
+            == .unavailable(UvToolUpdateUnavailableReason.operationNotAccepted.message)
+    )
+    #expect(
+        presentation.uninstall
+            == .unavailable(UvToolUninstallUnavailableReason.operationNotAccepted.message)
+    )
+    #expect(!presentation.update.isPrepare)
+    #expect(!presentation.uninstall.isPrepare)
+}
+
+// MARK: - M14-F uv tool workflow journeys
+
+@MainActor
+@Test func aStartedUvToolUpdateWithNoFreshSnapshotClearsStaleManagementFacts() async throws {
+    let fixture = try AppUvToolFixture("m14f-vm-failed-reconciliation")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let mutation = AppUvMutationRunner(onLaunch: { try? fixture.applyUpgrade(to: "0.86.2") })
+    let base = fixture.makeService(operationRunner: mutation)
+    let service = InventoryService(
+        environment: base.environment,
+        registry: {
+            if mutation.invocationCount > 0 {
+                throw CocoaError(.fileReadUnknown)
+            }
+            return try base.registry()
+        },
+        scanner: base.scanner,
+        updateRunner: base.updateRunner,
+        operationRunner: mutation,
+        operationGate: base.operationGate,
+        operationRootBaseURL: base.operationRootBaseURL,
+        updateCacheURL: base.updateCacheURL,
+        currentDirectory: base.currentDirectory,
+        clock: base.clock
+    )
+    let viewModel = InventoryViewModel(service: service)
+    await viewModel.launch()
+    viewModel.select(registryID: "aider-id")
+    await viewModel.checkForUpdates()
+    await viewModel.verifySelectedInstallation()
+    let before = try #require(viewModel.selectedEntry)
+    #expect(ManagementPresentation(entry: before).update == .prepareUvToolUpdate)
+    await viewModel.prepareSelectedUpdate()
+    let token = try #require(viewModel.updatePresentationToken)
+    await viewModel.confirmSelectedUpdate(presenting: token)
+
+    let outcome = try #require(viewModel.updateOutcome?.uvTool)
+    #expect(outcome.processStarted)
+    #expect(outcome.state == .uncertain)
+    #expect(mutation.invocationCount == 1)
+    let after = try #require(viewModel.selectedEntry)
+    #expect(after.update == nil)
+    #expect(after.ownership == nil)
+    #expect(!ManagementPresentation(entry: after).update.isPrepare)
+}
+
+@MainActor
+@Test func uvToolUpdateJourneyPreviewsCancelsRepreparesAndReconciles() async throws {
+    let fixture = try AppUvToolFixture("m14f-vm-uv-update")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let mutation = AppUvMutationRunner(onLaunch: { try? fixture.applyUpgrade(to: "0.86.2") })
+    let viewModel = InventoryViewModel(service: fixture.makeService(operationRunner: mutation))
+    await viewModel.launch()
+    viewModel.select(registryID: "aider-id")
+    await viewModel.checkForUpdates()
+    #expect(viewModel.updateAvailableCount == 1)
+    let readEntry = try #require(viewModel.selectedEntry)
+    #expect(
+        ManagementPresentation(entry: readEntry).update
+            == .unavailable("Verify Installation to enable Update for this uv tool package.")
+    )
+
+    // No explicit verification yet: no armed control and no preparation pipeline.
+    await viewModel.prepareSelectedUpdate()
+    #expect(viewModel.updatePreparation == nil)
+    #expect(mutation.invocationCount == 0)
+
+    await viewModel.verifySelectedInstallation()
+    #expect(viewModel.selectedEntry?.ownership?.verifiedInstallation?.manager == .uvTool)
+    let verifiedEntry = try #require(viewModel.selectedEntry)
+    #expect(ManagementPresentation(entry: verifiedEntry).update == .prepareUvToolUpdate)
+
+    // The C check cached this project's facts; a sibling project is added afterwards.
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let cache = PyPIUpdateMetadataCache(updateCacheURL: fixture.cacheURL, now: { now })
+    _ = cache.save([
+        PyPICachedFacts(
+            project: "hermes-agent",
+            interpreter: "3.15.2",
+            observedAt: now,
+            facts: PyPIProjectFacts(
+                project: "hermes-agent",
+                releases: [PyPIReleaseFact(
+                    version: "0.24",
+                    files: [PyPIReleaseFileFact(requiresPython: nil, requirementInvalid: false)]
+                )]
+            )
+        )
+    ])
+    #expect(cache.lookup(project: "aider-chat", interpreter: "3.15.2") != nil)
+
+    await viewModel.prepareSelectedUpdate()
+    #expect(viewModel.isUvToolUpdateSheetPresented)
+    #expect(viewModel.updatePreview?.kind == .uvTool)
+    #expect(viewModel.updatePreview?.uvTool?.packageName == "aider-chat")
+    #expect(viewModel.updatePreview?.uvTool?.managedShimNames == ["aider", "aider-helper"])
+
+    let firstToken = try presentedUpdateToken(viewModel)
+    await viewModel.cancelUpdate(presenting: firstToken)
+    #expect(!viewModel.isUvToolUpdateSheetPresented)
+    #expect(!viewModel.isBusy)
+    #expect(mutation.invocationCount == 0)
+
+    await viewModel.prepareSelectedUpdate()
+    let token = try presentedUpdateToken(viewModel)
+    await viewModel.confirmSelectedUpdate(presenting: token)
+
+    #expect(mutation.invocationCount == 1)
+    let outcome = try #require(viewModel.updateOutcome?.uvTool)
+    #expect(outcome.state == .succeeded)
+    #expect(outcome.processStarted)
+    #expect(outcome.reconciliation?.advance == .newer)
+    #expect(viewModel.updatePreview?.uvTool != nil)
+    let refreshed = try #require(viewModel.snapshot?.entries.first { $0.registryID == "aider-id" })
+    #expect(refreshed.installState == .installedAndOnPath)
+    #expect(!viewModel.isBusy)
+
+    // Only the affected project's facts were invalidated.
+    #expect(cache.lookup(project: "aider-chat", interpreter: "3.15.2") == nil)
+    #expect(cache.lookup(project: "hermes-agent", interpreter: "3.15.2") != nil)
+}
+
+@MainActor
+@Test func uvToolUninstallJourneyReconcilesAndInvalidatesTheAffectedProject() async throws {
+    let fixture = try AppUvToolFixture("m14f-vm-uv-uninstall")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let mutation = AppUvMutationRunner(onLaunch: { fixture.applyUninstall() })
+    let viewModel = InventoryViewModel(service: fixture.makeService(operationRunner: mutation))
+    await viewModel.launch()
+    viewModel.select(registryID: "aider-id")
+    await viewModel.verifySelectedInstallation()
+    let verifiedEntry = try #require(viewModel.selectedEntry)
+    #expect(ManagementPresentation(entry: verifiedEntry).uninstall == .prepareUvToolUninstall)
+
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let cache = PyPIUpdateMetadataCache(updateCacheURL: fixture.cacheURL, now: { now })
+    _ = cache.save([
+        PyPICachedFacts(
+            project: "aider-chat",
+            interpreter: "3.15.2",
+            observedAt: now,
+            facts: PyPIProjectFacts(
+                project: "aider-chat",
+                releases: [PyPIReleaseFact(
+                    version: "0.86.2",
+                    files: [PyPIReleaseFileFact(requiresPython: ">=3.10", requirementInvalid: false)]
+                )]
+            )
+        ),
+        PyPICachedFacts(
+            project: "hermes-agent",
+            interpreter: "3.15.2",
+            observedAt: now,
+            facts: PyPIProjectFacts(
+                project: "hermes-agent",
+                releases: [PyPIReleaseFact(
+                    version: "0.24",
+                    files: [PyPIReleaseFileFact(requiresPython: nil, requirementInvalid: false)]
+                )]
+            )
+        ),
+    ])
+
+    await viewModel.prepareSelectedUninstall()
+    #expect(viewModel.isUvToolUninstallSheetPresented)
+    #expect(viewModel.uninstallPreview?.uvTool?.packageName == "aider-chat")
+    let token = try presentedUninstallToken(viewModel)
+    await viewModel.confirmSelectedUninstall(presenting: token)
+
+    #expect(mutation.invocationCount == 1)
+    let outcome = try #require(viewModel.uninstallOutcome?.uvTool)
+    #expect(outcome.state == .succeeded)
+    #expect(outcome.processStarted)
+    #expect(outcome.reconciliation?.removedCleanly == true)
+    let refreshed = try #require(viewModel.snapshot?.entries.first { $0.registryID == "aider-id" })
+    #expect(refreshed.installState == .notInstalled)
+    #expect(cache.lookup(project: "aider-chat", interpreter: "3.15.2") == nil)
+    #expect(cache.lookup(project: "hermes-agent", interpreter: "3.15.2") != nil)
+}
+
+@MainActor
+@Test func ungrantedUvToolOperationsRefuseWithoutStartingAPipeline() async throws {
+    let fixture = try AppUvToolFixture("m14f-vm-uv-ungranted", accepted: [])
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let mutation = AppFormulaCountingOperationRunner()
+    let viewModel = InventoryViewModel(service: fixture.makeService(operationRunner: mutation))
+    await viewModel.launch()
+    viewModel.select(registryID: "aider-id")
+    await viewModel.checkForUpdates()
+
+    await viewModel.prepareSelectedUpdate()
+    #expect(viewModel.updatePreparation == nil)
+    #expect(viewModel.updateUnavailableReason == .uvTool(.operationNotAccepted))
+
+    await viewModel.prepareSelectedUninstall()
+    #expect(viewModel.uninstallPreparation == nil)
+
+    await viewModel.verifySelectedInstallation()
+    await viewModel.prepareSelectedUninstall()
+    #expect(viewModel.uninstallPreparation == nil)
+    #expect(viewModel.uninstallUnavailableReason == .uvTool(.operationNotAccepted))
+    #expect(mutation.invocationCount == 0)
+    // Grant refusals and the explicit verification are read-only: exactly the one C check read the
+    // registry, and no refused operation started another.
+    #expect(fixture.queryRunner.registryRequests == 1)
+}
+
+@MainActor
+@Test func aSupersededUvToolConfirmLaunchesNothingAndLeavesTheReplacementPending() async throws {
+    let fixture = try AppUvToolFixture("m14f-vm-uv-superseded")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let mutation = AppUvMutationRunner(onLaunch: { try? fixture.applyUpgrade(to: "0.86.2") })
+    let viewModel = InventoryViewModel(service: fixture.makeService(operationRunner: mutation))
+    await viewModel.launch()
+    viewModel.select(registryID: "aider-id")
+    await viewModel.checkForUpdates()
+    await viewModel.verifySelectedInstallation()
+
+    await viewModel.prepareSelectedUpdate()
+    let superseded = try #require(viewModel.updatePresentationToken)
+    #expect(viewModel.updatePreparation?.kind == .uvTool)
+
+    await viewModel.prepareSelectedUpdate()
+    let replacement = try #require(viewModel.updatePresentationToken)
+    #expect(replacement != superseded)
+    #expect(viewModel.updatePreparation?.kind == .uvTool)
+
+    await viewModel.confirmSelectedUpdate(presenting: superseded)
+    await viewModel.cancelUpdate(presenting: superseded)
+    viewModel.dismissUpdate(presenting: superseded)
+
+    #expect(viewModel.updatePreparation?.kind == .uvTool)
+    #expect(viewModel.isUvToolUpdateSheetPresented)
+    #expect(mutation.invocationCount == 0)
+
+    await viewModel.confirmSelectedUpdate(presenting: replacement)
+    #expect(!viewModel.isBusy)
+    #expect(viewModel.updateOutcome?.kind == .uvTool)
+    #expect(mutation.invocationCount == 1)
+}
+
+@MainActor
+@Test func closingTheWindowDuringAnExecutingUvToolUpdateCancelsJoinsAndStillReconciles() async throws {
+    let fixture = try AppUvToolFixture("m14f-vm-uv-window")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let gate = VMGate()
+    let mutation = AppUvMutationRunner(onLaunch: { try? fixture.applyUpgrade(to: "0.86.2") })
+    let runner = PostLaunchGatedOperationRunner(gate: gate, inner: mutation)
+    let viewModel = InventoryViewModel(service: fixture.makeService(operationRunner: runner))
+    await viewModel.launch()
+    viewModel.select(registryID: "aider-id")
+    await viewModel.checkForUpdates()
+    await viewModel.verifySelectedInstallation()
+
+    await viewModel.prepareSelectedUpdate()
+    let token = try presentedUpdateToken(viewModel)
+    let confirm = Task { await viewModel.confirmSelectedUpdate(presenting: token) }
+    await waitUntil { viewModel.isExecutingUpdate && gate.isWaiting }
+    #expect(mutation.invocationCount == 1)
+
+    let close = Task { await viewModel.cancelUpdate(presenting: nil) }
+    await waitUntil { viewModel.isCancelling }
+    gate.release()
+    await close.value
+    await confirm.value
+    await waitUntil { !viewModel.isBusy }
+
+    #expect(!viewModel.isExecutingUpdate)
+    #expect(!viewModel.isCancelling)
+    #expect(mutation.invocationCount == 1)
+    let outcome = try #require(viewModel.updateOutcome?.uvTool)
+    #expect(outcome.processStarted)
+    #expect(outcome.reconciliation != nil)
+    #expect(viewModel.updatePreview?.uvTool != nil)
+    let refreshed = try #require(viewModel.snapshot?.entries.first { $0.registryID == "aider-id" })
+    #expect(refreshed.installState == .installedAndOnPath)
 }

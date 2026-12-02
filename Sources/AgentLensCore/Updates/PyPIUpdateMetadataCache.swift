@@ -183,6 +183,38 @@ public struct PyPIUpdateMetadataCache: Sendable {
         }
     }
 
+    /// Evict exactly one normalized project's candidate facts, under the same in-process lock,
+    /// bounded document read and atomic replacement as every other write. Sibling projects and
+    /// every other manager's cache document are preserved. A missing document has nothing to
+    /// evict. An unreadable, invalid or symlinked document is not touched: eviction never rewrites
+    /// a document it could not fully read, and never follows a link.
+    @discardableResult
+    public func evictProject(_ project: String) -> Bool {
+        guard PythonPackageIdentity.isValidDistributionName(project) else { return false }
+        let normalized = PythonPackageIdentity.normalized(project)
+        return PyPIUpdateMetadataCache.locked {
+            switch readDocumentState() {
+            case .missing:
+                return true
+            case .unreadable:
+                return false
+            case .document(let document):
+                let kept = document.entries.filter { $0.project != normalized }
+                if kept.count == document.entries.count { return true }
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                guard let data = try? encoder.encode(
+                    PyPICacheDocument(
+                        schemaVersion: PyPICacheDocument.currentSchemaVersion,
+                        entries: kept
+                    )
+                ), data.count <= Self.maximumDocumentBytes
+                else { return false }
+                return writeAtomically(data, whileCurrent: { true })
+            }
+        }
+    }
+
     /// Remove exactly the four owned documents derived from the injected formula cache path.
     /// Missing files count as already clear; directories are never deleted and leaf symlinks are
     /// unlinked rather than followed.
@@ -190,44 +222,59 @@ public struct PyPIUpdateMetadataCache: Sendable {
         cacheURL: URL,
         now: @escaping @Sendable () -> Date
     ) -> PyPICacheClearReport {
-        let paths = [
-            cacheURL.path,
-            NpmUpdateMetadataCache(updateCacheURL: cacheURL, now: now).fileURL.path,
-            CaskUpdateMetadataCache(updateCacheURL: cacheURL, now: now).fileURL.path,
-            PyPIUpdateMetadataCache(updateCacheURL: cacheURL, now: now).fileURL.path,
-        ]
-        var cleared = 0
-        var alreadyClear = 0
-        var failed = 0
-        for path in paths {
-            var info = stat()
-            let status = path.withCString { lstat($0, &info) }
-            if status != 0 {
-                if errno == ENOENT || errno == ENOTDIR {
+        locked {
+            let paths = [
+                cacheURL.path,
+                NpmUpdateMetadataCache(updateCacheURL: cacheURL, now: now).fileURL.path,
+                CaskUpdateMetadataCache(updateCacheURL: cacheURL, now: now).fileURL.path,
+                PyPIUpdateMetadataCache(updateCacheURL: cacheURL, now: now).fileURL.path,
+            ]
+            var cleared = 0
+            var alreadyClear = 0
+            var failed = 0
+            for path in paths {
+                var info = stat()
+                let status = path.withCString { lstat($0, &info) }
+                if status != 0 {
+                    if errno == ENOENT || errno == ENOTDIR {
+                        alreadyClear += 1
+                    } else {
+                        failed += 1
+                    }
+                    continue
+                }
+                if path.withCString({ unlink($0) }) == 0 {
+                    cleared += 1
+                } else if errno == ENOENT {
                     alreadyClear += 1
                 } else {
                     failed += 1
                 }
-                continue
             }
-            if path.withCString({ unlink($0) }) == 0 {
-                cleared += 1
-            } else if errno == ENOENT {
-                alreadyClear += 1
-            } else {
-                failed += 1
-            }
+            return PyPICacheClearReport(
+                admitted: true, cleared: cleared, alreadyClear: alreadyClear, failed: failed
+            )
         }
-        return PyPICacheClearReport(
-            admitted: true, cleared: cleared, alreadyClear: alreadyClear, failed: failed
-        )
+    }
+
+    private enum DocumentState {
+        case missing
+        case unreadable
+        case document(PyPICacheDocument)
     }
 
     private func readDocument() -> PyPICacheDocument? {
+        guard case .document(let document) = readDocumentState() else { return nil }
+        return document
+    }
+
+    private func readDocumentState() -> DocumentState {
         let descriptor = fileURL.path.withCString {
             open($0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         }
-        guard descriptor >= 0 else { return nil }
+        guard descriptor >= 0 else {
+            return errno == ENOENT || errno == ENOTDIR ? .missing : .unreadable
+        }
         defer { _ = close(descriptor) }
 
         var before = stat()
@@ -235,7 +282,7 @@ public struct PyPIUpdateMetadataCache: Sendable {
               (before.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
               before.st_size >= 0,
               UInt64(before.st_size) <= UInt64(Self.maximumDocumentBytes)
-        else { return nil }
+        else { return .unreadable }
 
         var data = Data()
         data.reserveCapacity(Int(before.st_size))
@@ -247,10 +294,10 @@ public struct PyPIUpdateMetadataCache: Sendable {
             }
             if count < 0 {
                 if errno == EINTR { continue }
-                return nil
+                return .unreadable
             }
             if count == 0 { break }
-            if data.count + count > Self.maximumDocumentBytes { return nil }
+            if data.count + count > Self.maximumDocumentBytes { return .unreadable }
             data.append(contentsOf: buffer[0..<count])
         }
 
@@ -258,13 +305,13 @@ public struct PyPIUpdateMetadataCache: Sendable {
         guard fstat(descriptor, &after) == 0,
               FileIdentityObserver.fingerprint(after)
                 == FileIdentityObserver.fingerprint(before)
-        else { return nil }
+        else { return .unreadable }
 
         guard let document = try? JSONDecoder().decode(PyPICacheDocument.self, from: data),
               document.schemaVersion == PyPICacheDocument.currentSchemaVersion,
               document.entries.allSatisfy(\.isValid)
-        else { return nil }
-        return document
+        else { return .unreadable }
+        return .document(document)
     }
 
     private func writeAtomically(_ data: Data, whileCurrent: () -> Bool) -> Bool {

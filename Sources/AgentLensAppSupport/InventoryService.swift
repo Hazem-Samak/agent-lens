@@ -794,12 +794,245 @@ public struct InventoryService: Sendable {
         HomebrewCaskUninstallOperation.cancel(preparation)
     }
 
+    // MARK: uv tool update operation
+
+    /// Freshly prepares one selected uv tool Update. The D-021 grant and this entry's exact
+    /// published uv identity are checked before any work; a fresh local scan must still identify
+    /// the clicked registry entry, its exact selection and the same grant before Core re-observes
+    /// the installation. The same service gate is handed to Core, which acquires it.
+    public func prepareUvToolUpdate(for entry: InventoryEntry) async -> UvToolUpdatePrepareResult {
+        guard case .updateAvailable = entry.updateStatus,
+              ManagementPresentation.uvToolUpdateContext(entry)
+        else { return .unavailable(.notUpdateAvailable) }
+        // D-021 guard position: an ungranted uv operation performs no scan, query or claim.
+        guard entry.definition.acceptedOperations.contains(.uvToolUpdate) else {
+            return .unavailable(.operationNotAccepted)
+        }
+        guard let clickedPair = entry.diagnostic.observedSelectionPair,
+              ManagementPresentation.verifiedUvToolUpdate(entry)
+        else { return .unavailable(.identityUnverified) }
+        let environment = await environment.sessionEnvironment()
+        let registry = self.registry
+        let scanner = self.scanner
+        let runner = updateRunner
+        let gate = operationGate
+        let currentDirectory = currentDirectory
+        let rootBase = operationRootBaseURL
+        let registryID = entry.registryID
+        let task = Task.detached(priority: .utility) {
+            let fresh: InventorySnapshot
+            do {
+                fresh = try await Self.scanAll(
+                    environment: environment,
+                    registry: registry,
+                    scanner: scanner,
+                    currentDirectory: currentDirectory
+                )
+            } catch {
+                return UvToolUpdatePrepareResult.unavailable(
+                    Task.isCancelled ? .cancelled : .probeFailed
+                )
+            }
+            guard !Task.isCancelled else { return .unavailable(.cancelled) }
+            // The clicked selection and the grant must still hold in the fresh scan. A changed
+            // selection refuses; the fresh winner is never adopted in its place.
+            guard let freshEntry = fresh.entries.first(where: { $0.registryID == registryID }),
+                  freshEntry.definition == entry.definition,
+                  let freshPair = freshEntry.diagnostic.observedSelectionPair,
+                  freshPair.entry == clickedPair.entry,
+                  freshPair.target == clickedPair.target
+            else { return .unavailable(.identityUnverified) }
+            return await UvToolUpdateOperation.prepare(
+                definition: freshEntry.definition,
+                diagnostic: freshEntry.diagnostic,
+                environment: environment,
+                currentDirectory: currentDirectory,
+                runner: runner,
+                gate: gate,
+                operationRootBaseURL: rootBase,
+                uptime: { DispatchTime.now().uptimeNanoseconds }
+            )
+        }
+        return await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    /// Consumes one approved uv tool Update preparation. Core performs all revalidation and the
+    /// single mutation under the same gate; this service then publishes the fresh reconciliation
+    /// snapshot and invalidates only the affected PyPI project's cached facts once a process
+    /// actually started, including changed-on-error, interrupted and unresolved outcomes.
+    public func executeUvToolUpdate(
+        _ preparation: UvToolUpdatePreparation
+    ) async -> (outcome: UvToolUpdateOutcome, snapshot: InventorySnapshot?) {
+        let environment = await environment.sessionEnvironment()
+        let scanner = self.scanner
+        let runner = updateRunner
+        let operationRunner = self.operationRunner
+        let gate = operationGate
+        let snapshotBox = OperationSnapshotBox()
+        let reconcile = operationReconcileAfterLaunch(snapshotBox: snapshotBox)
+        let project = preparation.preview.packageName
+        let cacheURL = updateCacheURL
+        let clock = self.clock
+        let task = Task.detached(priority: .utility) {
+            let outcome = await UvToolUpdateOperation.execute(
+                confirmed: preparation,
+                environment: environment,
+                scan: { definition, shellEnvironment, directory in
+                    scanner(definition.makeDetector(), shellEnvironment, directory)
+                },
+                reconcileAfterLaunch: reconcile,
+                updateRunner: runner,
+                operationRunner: operationRunner,
+                gate: gate,
+                uptime: { DispatchTime.now().uptimeNanoseconds }
+            )
+            if outcome.processStarted {
+                Self.evictPyPIProject(project, cacheURL: cacheURL, now: clock)
+            }
+            return (outcome: outcome, snapshot: snapshotBox.take())
+        }
+        return await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    /// Releases a pending uv tool Update preview without launching a process.
+    @discardableResult
+    public func cancelUvToolUpdate(_ preparation: UvToolUpdatePreparation) -> Bool {
+        UvToolUpdateOperation.cancel(preparation)
+    }
+
+    // MARK: uv tool uninstall operation
+
+    /// Freshly prepares one selected uv tool Uninstall from exact, explicitly verified uv
+    /// ownership, the matching declaration and the D-021 grant. Core repeats the whole live proof.
+    public func prepareUvToolUninstall(
+        for entry: InventoryEntry
+    ) async -> UvToolUninstallPrepareResult {
+        guard let clickedPair = entry.diagnostic.observedSelectionPair,
+              ManagementPresentation.exactVerifiedManager(entry: entry) == .uvTool
+        else { return .unavailable(.identityUnverified) }
+        guard entry.definition.acceptedOperations.contains(.uvToolUninstall) else {
+            return .unavailable(.operationNotAccepted)
+        }
+        let environment = await environment.sessionEnvironment()
+        let registry = self.registry
+        let scanner = self.scanner
+        let runner = updateRunner
+        let gate = operationGate
+        let currentDirectory = currentDirectory
+        let rootBase = operationRootBaseURL
+        let registryID = entry.registryID
+        let task = Task.detached(priority: .utility) {
+            let fresh: InventorySnapshot
+            do {
+                fresh = try await Self.scanAll(
+                    environment: environment,
+                    registry: registry,
+                    scanner: scanner,
+                    currentDirectory: currentDirectory
+                )
+            } catch {
+                return UvToolUninstallPrepareResult.unavailable(
+                    Task.isCancelled ? .cancelled : .probeFailed
+                )
+            }
+            guard !Task.isCancelled else { return .unavailable(.cancelled) }
+            guard let freshEntry = fresh.entries.first(where: { $0.registryID == registryID }),
+                  freshEntry.definition == entry.definition,
+                  let freshPair = freshEntry.diagnostic.observedSelectionPair,
+                  freshPair.entry == clickedPair.entry,
+                  freshPair.target == clickedPair.target
+            else { return .unavailable(.identityUnverified) }
+            return await UvToolUninstallOperation.prepare(
+                definition: freshEntry.definition,
+                diagnostic: freshEntry.diagnostic,
+                environment: environment,
+                currentDirectory: currentDirectory,
+                runner: runner,
+                gate: gate,
+                operationRootBaseURL: rootBase,
+                uptime: { DispatchTime.now().uptimeNanoseconds }
+            )
+        }
+        return await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    /// Consumes one approved uv tool Uninstall preparation. Core performs all revalidation and the
+    /// single offline removal under the same gate; this service publishes the fresh delta and
+    /// invalidates the affected project's cached PyPI facts once a process actually started.
+    public func executeUvToolUninstall(
+        _ preparation: UvToolUninstallPreparation
+    ) async -> (outcome: UvToolUninstallOutcome, snapshot: InventorySnapshot?) {
+        let environment = await environment.sessionEnvironment()
+        let scanner = self.scanner
+        let runner = updateRunner
+        let operationRunner = self.operationRunner
+        let gate = operationGate
+        let snapshotBox = OperationSnapshotBox()
+        let reconcile = operationReconcileAfterLaunch(snapshotBox: snapshotBox)
+        let project = preparation.preview.packageName
+        let cacheURL = updateCacheURL
+        let clock = self.clock
+        let task = Task.detached(priority: .utility) {
+            let outcome = await UvToolUninstallOperation.execute(
+                confirmed: preparation,
+                environment: environment,
+                scan: { definition, shellEnvironment, directory in
+                    scanner(definition.makeDetector(), shellEnvironment, directory)
+                },
+                reconcileAfterLaunch: reconcile,
+                updateRunner: runner,
+                operationRunner: operationRunner,
+                gate: gate,
+                uptime: { DispatchTime.now().uptimeNanoseconds }
+            )
+            if outcome.processStarted {
+                Self.evictPyPIProject(project, cacheURL: cacheURL, now: clock)
+            }
+            return (outcome: outcome, snapshot: snapshotBox.take())
+        }
+        return await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    /// Releases a pending uv tool Uninstall preview without launching a process.
+    @discardableResult
+    public func cancelUvToolUninstall(_ preparation: UvToolUninstallPreparation) -> Bool {
+        UvToolUninstallOperation.cancel(preparation)
+    }
+
+    /// Evicts only the named normalized project's PyPI candidate facts, using Core's bounded
+    /// locked document read and atomic replacement. Sibling projects and every other manager's
+    /// cache document are untouched, and a cache document is never read or written through a
+    /// symlink.
+    private static func evictPyPIProject(
+        _ project: String,
+        cacheURL: URL,
+        now: @escaping @Sendable () -> Date
+    ) {
+        _ = PyPIUpdateMetadataCache(updateCacheURL: cacheURL, now: now).evictProject(project)
+    }
+
     // MARK: Homebrew execution plumbing
 
     /// One shared post-launch reconciliation closure: a fresh login-shell/local rescan supplies the
     /// post-mutation facts to Core and the snapshot the window publishes. It runs independently of
     /// the caller's cancellation, so an interrupted operation still settles honestly.
-    private func homebrewReconcileAfterLaunch(
+    private func operationReconcileAfterLaunch(
         snapshotBox: OperationSnapshotBox
     ) -> @Sendable (DetectorDefinition) async -> (ToolPathDiagnostic, ShellEnvironment)? {
         let service = self
@@ -825,7 +1058,7 @@ public struct InventoryService: Sendable {
         let operationRunner = self.operationRunner
         let gate = operationGate
         let snapshotBox = OperationSnapshotBox()
-        let reconcile = homebrewReconcileAfterLaunch(snapshotBox: snapshotBox)
+        let reconcile = operationReconcileAfterLaunch(snapshotBox: snapshotBox)
         let task = Task.detached(priority: .utility) {
             let outcome = await HomebrewFormulaUpdateOperation.execute(
                 confirmed: preparation,
@@ -857,7 +1090,7 @@ public struct InventoryService: Sendable {
         let operationRunner = self.operationRunner
         let gate = operationGate
         let snapshotBox = OperationSnapshotBox()
-        let reconcile = homebrewReconcileAfterLaunch(snapshotBox: snapshotBox)
+        let reconcile = operationReconcileAfterLaunch(snapshotBox: snapshotBox)
         let task = Task.detached(priority: .utility) {
             let outcome = await HomebrewCaskUpdateOperation.execute(
                 confirmed: preparation,
@@ -889,7 +1122,7 @@ public struct InventoryService: Sendable {
         let operationRunner = self.operationRunner
         let gate = operationGate
         let snapshotBox = OperationSnapshotBox()
-        let reconcile = homebrewReconcileAfterLaunch(snapshotBox: snapshotBox)
+        let reconcile = operationReconcileAfterLaunch(snapshotBox: snapshotBox)
         let task = Task.detached(priority: .utility) {
             let outcome = await HomebrewFormulaUninstallOperation.execute(
                 confirmed: preparation,
@@ -921,7 +1154,7 @@ public struct InventoryService: Sendable {
         let operationRunner = self.operationRunner
         let gate = operationGate
         let snapshotBox = OperationSnapshotBox()
-        let reconcile = homebrewReconcileAfterLaunch(snapshotBox: snapshotBox)
+        let reconcile = operationReconcileAfterLaunch(snapshotBox: snapshotBox)
         let task = Task.detached(priority: .utility) {
             let outcome = await HomebrewCaskUninstallOperation.execute(
                 confirmed: preparation,

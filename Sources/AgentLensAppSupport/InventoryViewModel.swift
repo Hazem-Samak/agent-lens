@@ -32,6 +32,7 @@ public enum OperationKind: String, Equatable, Sendable {
     case npm
     case formula
     case cask
+    case uvTool
 }
 
 /// The opaque identity of one presented Update/Uninstall sheet. The window captures the token it
@@ -54,12 +55,14 @@ public enum UpdatePreviewSlot: Equatable, Sendable {
     case npm(NpmUpdatePreview)
     case formula(HomebrewFormulaUpdatePreview)
     case cask(HomebrewCaskUpdatePreview)
+    case uvTool(UvToolUpdatePreview)
 
     public var kind: OperationKind {
         switch self {
         case .npm: .npm
         case .formula: .formula
         case .cask: .cask
+        case .uvTool: .uvTool
         }
     }
 
@@ -68,6 +71,7 @@ public enum UpdatePreviewSlot: Equatable, Sendable {
         case .npm(let preview): preview.registryID
         case .formula(let preview): preview.registryID
         case .cask(let preview): preview.registryID
+        case .uvTool(let preview): preview.registryID
         }
     }
 
@@ -78,10 +82,15 @@ public enum UpdatePreviewSlot: Equatable, Sendable {
 
     public var homebrew: HomebrewUpdatePreviewSlot? {
         switch self {
-        case .npm: nil
+        case .npm, .uvTool: nil
         case .formula(let preview): .formula(preview)
         case .cask(let preview): .cask(preview)
         }
+    }
+
+    public var uvTool: UvToolUpdatePreview? {
+        guard case .uvTool(let preview) = self else { return nil }
+        return preview
     }
 }
 
@@ -90,12 +99,14 @@ public enum UpdatePreparationSlot: Sendable {
     case npm(NpmUpdatePreparation)
     case formula(HomebrewFormulaUpdatePreparation)
     case cask(HomebrewCaskUpdatePreparation)
+    case uvTool(UvToolUpdatePreparation)
 
     public var kind: OperationKind {
         switch self {
         case .npm: .npm
         case .formula: .formula
         case .cask: .cask
+        case .uvTool: .uvTool
         }
     }
 
@@ -104,6 +115,7 @@ public enum UpdatePreparationSlot: Sendable {
         case .npm(let preparation): .npm(preparation.preview)
         case .formula(let preparation): .formula(preparation.preview)
         case .cask(let preparation): .cask(preparation.preview)
+        case .uvTool(let preparation): .uvTool(preparation.preview)
         }
     }
 }
@@ -119,12 +131,14 @@ public enum UpdateOutcomeSlot: Equatable, Sendable {
     case npm(OperationOutcome)
     case formula(HomebrewFormulaUpdateOutcome)
     case cask(HomebrewCaskUpdateOutcome)
+    case uvTool(UvToolUpdateOutcome)
 
     public var kind: OperationKind {
         switch self {
         case .npm: .npm
         case .formula: .formula
         case .cask: .cask
+        case .uvTool: .uvTool
         }
     }
 
@@ -133,6 +147,16 @@ public enum UpdateOutcomeSlot: Equatable, Sendable {
         case .npm(let outcome): outcome.preview.registryID
         case .formula(let outcome): outcome.preview.registryID
         case .cask(let outcome): outcome.preview.registryID
+        case .uvTool(let outcome): outcome.preview.registryID
+        }
+    }
+
+    public var processStarted: Bool {
+        switch self {
+        case .npm(let outcome): outcome.processStarted
+        case .formula(let outcome): outcome.processStarted
+        case .cask(let outcome): outcome.processStarted
+        case .uvTool(let outcome): outcome.processStarted
         }
     }
 
@@ -143,10 +167,15 @@ public enum UpdateOutcomeSlot: Equatable, Sendable {
 
     public var homebrew: HomebrewUpdateOutcomeSlot? {
         switch self {
-        case .npm: nil
+        case .npm, .uvTool: nil
         case .formula(let outcome): .formula(outcome)
         case .cask(let outcome): .cask(outcome)
         }
+    }
+
+    public var uvTool: UvToolUpdateOutcome? {
+        guard case .uvTool(let outcome) = self else { return nil }
+        return outcome
     }
 }
 
@@ -169,12 +198,14 @@ public enum UpdateUnavailableSlot: Equatable, Sendable {
     case npm(NpmUpdateUnavailableReason)
     case formula(HomebrewFormulaUpdateUnavailableReason)
     case cask(HomebrewCaskUpdateUnavailableReason)
+    case uvTool(UvToolUpdateUnavailableReason)
 
     public var kind: OperationKind {
         switch self {
         case .npm: .npm
         case .formula: .formula
         case .cask: .cask
+        case .uvTool: .uvTool
         }
     }
 
@@ -185,10 +216,15 @@ public enum UpdateUnavailableSlot: Equatable, Sendable {
 
     public var homebrew: HomebrewUpdateUnavailableSlot? {
         switch self {
-        case .npm: nil
+        case .npm, .uvTool: nil
         case .formula(let reason): .formula(reason)
         case .cask(let reason): .cask(reason)
         }
+    }
+
+    public var uvTool: UvToolUpdateUnavailableReason? {
+        guard case .uvTool(let reason) = self else { return nil }
+        return reason
     }
 }
 
@@ -203,12 +239,14 @@ public enum UninstallPreviewSlot: Equatable, Sendable {
     case npm(NpmUninstallPreview)
     case formula(HomebrewFormulaUninstallPreview)
     case cask(HomebrewCaskUninstallPreview)
+    case uvTool(UvToolUninstallPreview)
 
     public var kind: OperationKind {
         switch self {
         case .npm: .npm
         case .formula: .formula
         case .cask: .cask
+        case .uvTool: .uvTool
         }
     }
 
@@ -217,6 +255,7 @@ public enum UninstallPreviewSlot: Equatable, Sendable {
         case .npm(let preview): preview.registryID
         case .formula(let preview): preview.registryID
         case .cask(let preview): preview.registryID
+        case .uvTool(let preview): preview.registryID
         }
     }
 
@@ -227,10 +266,15 @@ public enum UninstallPreviewSlot: Equatable, Sendable {
 
     public var homebrew: HomebrewUninstallPreviewSlot? {
         switch self {
-        case .npm: nil
+        case .npm, .uvTool: nil
         case .formula(let preview): .formula(preview)
         case .cask(let preview): .cask(preview)
         }
+    }
+
+    public var uvTool: UvToolUninstallPreview? {
+        guard case .uvTool(let preview) = self else { return nil }
+        return preview
     }
 }
 
@@ -239,12 +283,14 @@ public enum UninstallPreparationSlot: Sendable {
     case npm(NpmUninstallPreparation)
     case formula(HomebrewFormulaUninstallPreparation)
     case cask(HomebrewCaskUninstallPreparation)
+    case uvTool(UvToolUninstallPreparation)
 
     public var kind: OperationKind {
         switch self {
         case .npm: .npm
         case .formula: .formula
         case .cask: .cask
+        case .uvTool: .uvTool
         }
     }
 
@@ -253,6 +299,7 @@ public enum UninstallPreparationSlot: Sendable {
         case .npm(let preparation): .npm(preparation.preview)
         case .formula(let preparation): .formula(preparation.preview)
         case .cask(let preparation): .cask(preparation.preview)
+        case .uvTool(let preparation): .uvTool(preparation.preview)
         }
     }
 }
@@ -268,12 +315,14 @@ public enum UninstallOutcomeSlot: Equatable, Sendable {
     case npm(NpmUninstallOutcome)
     case formula(HomebrewFormulaUninstallOutcome)
     case cask(HomebrewCaskUninstallOutcome)
+    case uvTool(UvToolUninstallOutcome)
 
     public var kind: OperationKind {
         switch self {
         case .npm: .npm
         case .formula: .formula
         case .cask: .cask
+        case .uvTool: .uvTool
         }
     }
 
@@ -282,6 +331,7 @@ public enum UninstallOutcomeSlot: Equatable, Sendable {
         case .npm(let outcome): outcome.preview.registryID
         case .formula(let outcome): outcome.preview.registryID
         case .cask(let outcome): outcome.preview.registryID
+        case .uvTool(let outcome): outcome.preview.registryID
         }
     }
 
@@ -290,6 +340,7 @@ public enum UninstallOutcomeSlot: Equatable, Sendable {
         case .npm(let outcome): outcome.processStarted
         case .formula(let outcome): outcome.processStarted
         case .cask(let outcome): outcome.processStarted
+        case .uvTool(let outcome): outcome.processStarted
         }
     }
 
@@ -300,10 +351,15 @@ public enum UninstallOutcomeSlot: Equatable, Sendable {
 
     public var homebrew: HomebrewUninstallOutcomeSlot? {
         switch self {
-        case .npm: nil
+        case .npm, .uvTool: nil
         case .formula(let outcome): .formula(outcome)
         case .cask(let outcome): .cask(outcome)
         }
+    }
+
+    public var uvTool: UvToolUninstallOutcome? {
+        guard case .uvTool(let outcome) = self else { return nil }
+        return outcome
     }
 }
 
@@ -325,12 +381,23 @@ public enum UninstallUnavailableSlot: Equatable, Sendable {
     case npm(NpmUninstallUnavailableReason)
     case formula(HomebrewFormulaUninstallUnavailableReason)
     case cask(HomebrewCaskUninstallUnavailableReason)
+    case uvTool(UvToolUninstallUnavailableReason)
 
     public var kind: OperationKind {
         switch self {
         case .npm: .npm
         case .formula: .formula
         case .cask: .cask
+        case .uvTool: .uvTool
+        }
+    }
+
+    public var message: String {
+        switch self {
+        case .npm(let reason): reason.message
+        case .formula(let reason): reason.message
+        case .cask(let reason): reason.message
+        case .uvTool(let reason): reason.message
         }
     }
 
@@ -341,10 +408,15 @@ public enum UninstallUnavailableSlot: Equatable, Sendable {
 
     public var homebrew: HomebrewUninstallUnavailableSlot? {
         switch self {
-        case .npm: nil
+        case .npm, .uvTool: nil
         case .formula(let reason): .formula(reason)
         case .cask(let reason): .cask(reason)
         }
+    }
+
+    public var uvTool: UvToolUninstallUnavailableReason? {
+        guard case .uvTool(let reason) = self else { return nil }
+        return reason
     }
 }
 
@@ -608,18 +680,22 @@ public final class InventoryViewModel {
     public var isHomebrewUpdateSheetPresented: Bool {
         switch updatePresentationKind {
         case .formula, .cask: true
-        case .npm, nil: false
+        case .npm, .uvTool, nil: false
         }
     }
+
+    public var isUvToolUpdateSheetPresented: Bool { updatePresentationKind == .uvTool }
 
     public var isNpmUninstallSheetPresented: Bool { uninstallPresentationKind == .npm }
 
     public var isHomebrewUninstallSheetPresented: Bool {
         switch uninstallPresentationKind {
         case .formula, .cask: true
-        case .npm, nil: false
+        case .npm, .uvTool, nil: false
         }
     }
+
+    public var isUvToolUninstallSheetPresented: Bool { uninstallPresentationKind == .uvTool }
 
     public private(set) var isPreparingUpdate: Bool = false
     public private(set) var isExecutingUpdate: Bool = false
@@ -841,7 +917,12 @@ public final class InventoryViewModel {
             return
         }
 
-        guard let kind = ManagementPresentation.verifiedHomebrewUpdateKind(entry) else { return }
+        guard let kind = ManagementPresentation.verifiedHomebrewUpdateKind(entry) else {
+            if ManagementPresentation.uvToolUpdateContext(entry) {
+                await prepareSelectedUvToolUpdate(for: entry)
+            }
+            return
+        }
         switch kind {
         case .formula:
             guard entry.definition.acceptedOperations.contains(.homebrewFormulaUpdate) else {
@@ -917,6 +998,50 @@ public final class InventoryViewModel {
         await joinUpdatePipeline(pipeline, generation: generation)
     }
 
+    /// Freshly prepares the selected uv tool Update in the slot its caller already acquired. The
+    /// grant is checked before the pipeline starts, so an ungranted operation performs no scan,
+    /// query or claim; the service re-checks it beside the clicked, freshly rescanned selection.
+    private func prepareSelectedUvToolUpdate(for entry: InventoryEntry) async {
+        guard entry.definition.acceptedOperations.contains(.uvToolUpdate) else {
+            installUpdatePresentation(unavailable: .uvTool(.operationNotAccepted))
+            return
+        }
+        updateGeneration &+= 1
+        let generation = updateGeneration
+        let registryID = entry.registryID
+        let observed = Self.observedSelection(entry.diagnostic)
+        installUpdatePresentation()
+        isCancelling = false
+        isPreparingUpdate = true
+        let service = self.service
+        let pipeline = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let result = await service.prepareUvToolUpdate(for: entry)
+            guard generation == self.updateGeneration,
+                  !Task.isCancelled,
+                  self.selectedRegistryID == registryID,
+                  self.selectedEntry?.registryID == registryID,
+                  let current = self.selectedEntry,
+                  Self.observedSelection(current.diagnostic) == observed
+            else {
+                if case .ready(let preparation) = result {
+                    _ = service.cancelUvToolUpdate(preparation)
+                }
+                return
+            }
+            switch result {
+            case .ready(let preparation):
+                self.installUpdatePresentation(
+                    preparation: .uvTool(preparation),
+                    preview: .uvTool(preparation.preview)
+                )
+            case .unavailable(let reason):
+                self.installUpdatePresentation(unavailable: .uvTool(reason))
+            }
+        }
+        await joinUpdatePipeline(pipeline, generation: generation)
+    }
+
     /// Joins one preparation pipeline and settles the shared slot without ever cancelling an
     /// already-executing mutation.
     private func joinUpdatePipeline(_ pipeline: Task<Void, Never>, generation: UInt64) async {
@@ -971,11 +1096,16 @@ public final class InventoryViewModel {
             case .cask(let preparation):
                 let value = await service.executeCaskUpdate(preparation)
                 result = (.cask(value.outcome), value.snapshot)
+            case .uvTool(let preparation):
+                let value = await service.executeUvToolUpdate(preparation)
+                result = (.uvTool(value.outcome), value.snapshot)
             }
             guard generation == self.updateGeneration else { return }
             self.installUpdatePresentation(preview: self.updatePreview, outcome: result.outcome)
             if let snapshot = result.snapshot {
                 self.publish(snapshot, updateFailure: nil)
+            } else if case .uvTool(let outcome) = result.outcome, outcome.processStarted {
+                self.clearOwnership(for: outcome.preview.registryID, includingUpdate: true)
             }
             self.isExecutingUpdate = false
             self.isCancelling = false
@@ -1047,6 +1177,8 @@ public final class InventoryViewModel {
             _ = service.cancelFormulaUpdate(preparation)
         case .cask(let preparation):
             _ = service.cancelCaskUpdate(preparation)
+        case .uvTool(let preparation):
+            _ = service.cancelUvToolUpdate(preparation)
         }
         updatePreparation = nil
     }
@@ -1083,8 +1215,14 @@ public final class InventoryViewModel {
                 return
             }
             await prepareCaskUninstall(for: entry)
-        case .uvTool, .pip:
-            // Read-only in M14-B. No Python mutation presentation exists until a later phase.
+        case .uvTool:
+            guard entry.definition.acceptedOperations.contains(.uvToolUninstall) else {
+                installUninstallPresentation(unavailable: .uvTool(.operationNotAccepted))
+                return
+            }
+            await prepareUvToolUninstall(for: entry)
+        case .pip:
+            // Pip has no mutation vocabulary (D-021); it stays read-only by construction.
             return
         }
     }
@@ -1199,6 +1337,44 @@ public final class InventoryViewModel {
         await joinUninstallPipeline(pipeline, generation: generation)
     }
 
+    /// Starts one uv tool Uninstall preparation pipeline in the slot its caller already acquired.
+    private func prepareUvToolUninstall(for entry: InventoryEntry) async {
+        uninstallGeneration &+= 1
+        let generation = uninstallGeneration
+        let registryID = entry.registryID
+        let observed = Self.observedSelection(entry.diagnostic)
+        installUninstallPresentation()
+        isCancelling = false
+        isPreparingUninstall = true
+        let service = self.service
+        let pipeline = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let result = await service.prepareUvToolUninstall(for: entry)
+            guard generation == self.uninstallGeneration,
+                  !Task.isCancelled,
+                  self.selectedRegistryID == registryID,
+                  self.selectedEntry?.registryID == registryID,
+                  let current = self.selectedEntry,
+                  Self.observedSelection(current.diagnostic) == observed
+            else {
+                if case .ready(let preparation) = result {
+                    _ = service.cancelUvToolUninstall(preparation)
+                }
+                return
+            }
+            switch result {
+            case .ready(let preparation):
+                self.installUninstallPresentation(
+                    preparation: .uvTool(preparation),
+                    preview: .uvTool(preparation.preview)
+                )
+            case .unavailable(let reason):
+                self.installUninstallPresentation(unavailable: .uvTool(reason))
+            }
+        }
+        await joinUninstallPipeline(pipeline, generation: generation)
+    }
+
     /// Joins one uninstall preparation pipeline and settles the shared slot.
     private func joinUninstallPipeline(_ pipeline: Task<Void, Never>, generation: UInt64) async {
         uninstallPipeline = pipeline
@@ -1253,6 +1429,9 @@ public final class InventoryViewModel {
             case .cask(let preparation):
                 let value = await service.executeCaskUninstall(preparation)
                 result = (.cask(value.outcome), value.snapshot, value.outcome.processStarted)
+            case .uvTool(let preparation):
+                let value = await service.executeUvToolUninstall(preparation)
+                result = (.uvTool(value.outcome), value.snapshot, value.outcome.processStarted)
             }
             guard generation == self.uninstallGeneration else { return }
             self.installUninstallPresentation(
@@ -1264,7 +1443,7 @@ public final class InventoryViewModel {
             } else if result.launched {
                 // A launched removal must not leave the destructive action armed when the
                 // post-launch rescan failed or was cancelled. Clear only this entry's observation.
-                self.clearOwnership(for: registryID)
+                self.clearOwnership(for: registryID, includingUpdate: result.outcome.kind == .uvTool)
             }
             self.isExecutingUninstall = false
             self.isCancelling = false
@@ -1333,6 +1512,8 @@ public final class InventoryViewModel {
             _ = service.cancelFormulaUninstall(preparation)
         case .cask(let preparation):
             _ = service.cancelCaskUninstall(preparation)
+        case .uvTool(let preparation):
+            _ = service.cancelUvToolUninstall(preparation)
         }
         uninstallPreparation = nil
     }
@@ -1588,16 +1769,16 @@ public final class InventoryViewModel {
         reconcileSelection()
     }
 
-    /// Clears one entry's ownership observation without changing its local facts. Used after a
-    /// launched removal whose reconciliation could not publish a fresh snapshot.
-    private func clearOwnership(for registryID: String) {
+    /// Discards affected management observations after a launched operation whose reconciliation
+    /// could not publish a fresh snapshot.
+    private func clearOwnership(for registryID: String, includingUpdate: Bool = false) {
         guard let snapshot else { return }
         let entries = snapshot.entries.map { entry in
             guard entry.registryID == registryID else { return entry }
             return InventoryEntry(
                 definition: entry.definition,
                 diagnostic: entry.diagnostic,
-                update: entry.update,
+                update: includingUpdate ? nil : entry.update,
                 ownership: nil
             )
         }
