@@ -421,7 +421,9 @@ The owner authorized work on the remaining milestone and one pull request. The o
 
 F can begin after acceptance of D's operation interfaces. F's integrated gate also includes E. G's independent fixture preparation can proceed before its native gate, which requires E and F. H depends on G's accepted evidence and the owner's per-ID grant authorization. Each phase retains its scope audit, two independent read-only reviews, orchestrator verification, and individual commit boundary. The deadline does not waive any gate. The pull request targets `main`; merge and release remain separate owner decisions.
 
-[M14-E catalogue brief](M14-E-python-catalogue.md)
+The owner separately authorized Update and Uninstall grants for uv-installed `aider` and `hermes` on 2026-12-02. Apply each grant in H only after that tool and action pass their own disposable acceptance scenario and the orchestrator accepts the evidence.
+
+[M14-D Core uv operations brief](M14-D-uv-operations.md) and [M14-E catalogue brief](M14-E-python-catalogue.md).
 
 The reviewers worked independently, read-only, in separate [Tern](https://stencil.so/tern#script)
 terminals (Tern `0.9.39`, build `9ca0ebf`). Both explicitly approved the same final candidate:
