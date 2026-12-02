@@ -19,7 +19,7 @@ M14 delivers **Python tool support** per `ROADMAP.md` §4 and `AGENT_LENS_SCOPE.
 > - Add `uv` Update/Uninstall through the existing workflow. Keep system/shared/ambiguous `pip` environments informational.
 > - **Acceptance:** disposable `uv` installs upgrade and uninstall through the app; environments cannot be cross-targeted; `uv`/`pip` ownership is distinguished; custom/unavailable indexes and unsupported compatibility remain truthful; local inventory works offline.
 
-M14 extends the three-layer architecture (D-001) across **eight sequential phases (`M14-A` through `M14-H`)** while preserving every M0–M13 contract:
+M14 extends the three-layer architecture (D-001) across **eight phases (`M14-A` through `M14-H`)** while preserving every M0–M13 contract. Section 7 governs isolated parallel work after C.
 
 1. **Catalogue & Do-Not-Declare Discipline (`docs/catalogue-identities.md`):**
    - Only **two** catalogue tools have verified official PyPI CLI distributions from M11-A:
@@ -256,7 +256,7 @@ M14 extends the three-layer architecture (D-001) across **eight sequential phase
 
 ### R13 — Phase Sequencing & Strict File Allow-Lists
 
-M14 is divided into eight sequential phases (`M14-A` through `M14-H`) using verified repository paths:
+M14 is divided into eight phases (`M14-A` through `M14-H`) using verified repository paths. The acceptance order and checkout boundaries are in §7.
 
 | Phase | Scope | Allowed Files to Create / Modify |
 | --- | --- | --- |
@@ -326,7 +326,7 @@ env -u AGENT_LENS_TEST_SCRATCH -u AGENT_LENS_TEST_PRODUCTS \
 
 Verify the existing named regression anchors with the affected changes and in the combined gate: `bundledDefaultDetectorsMatchFrozenCatalogue`, `unknownKeysAreRejectedAtRootDefinitionFixturePackageAndQueryLevels`, `makeDetectorUsesRegistryArgumentsInTheProductionPath`, and `productionWiringUsesOnlyTheCoreLoginShellSeams`. For G/H, also run the existing Core/AppSupport import checks, build the debug app via `scripts/build-dev-app.py --scratch-root "$SCRATCH/app" --configuration debug`, and run `python3 Tests/Packaging/test_dev_app_bundle.py --app "$SCRATCH/app/AgentLensApp-debug.app"`. Use the G harness only once it exists, with a verified `uv` binary and isolated homes. H uses the existing hosted full build/test and packaging gates, zero skips/failures, and raises count floors from observed passing results only.
 
-Compare each candidate against its pinned phase base (names and content), including `git diff --check <phase-base>...<candidate>` and the R13/R14 path/exception audit. A clean worktree does not prove a committed patch was docs-only. Implementer transcripts and test receipts are not acceptance: the orchestrator independently observes the phase gates (D-014), gets read-only independent reviews from the owner-designated reviewers, and records the verdict before the next dispatch. No implementation, commit, push, merge or release authorization follows from this plan.
+Compare each candidate against its pinned phase base (names and content), including `git diff --check <phase-base>...<candidate>` and the R13/R14 path/exception audit. A clean worktree does not prove a committed patch was docs-only. Implementer transcripts and test receipts are not acceptance: the orchestrator independently observes the phase gates (D-014), gets read-only independent reviews from the owner-designated reviewers, and records the verdict before dispatching dependent work. No implementation, commit, push, merge or release authorization follows from this plan.
 
 ---
 
@@ -414,6 +414,14 @@ R13's scoped AppSupport test addition, R15 transport details, and the §3 Phase 
 Strict affirmative PyPI provenance stands; the endpoint is PyPI Simple Index JSON. Unknown,
 direct, and custom provenance do not reach PyPI or its cache. No Python catalogue or mutation
 change is included. Later phases and owner authorization boundaries remain unchanged.
+
+## 7. M14-D through H execution order
+
+The owner authorized work on the remaining milestone and one pull request. The orchestrator brings accepted changes into `milestone/m14-python` in D, E, F, G, H order. D and E can be developed in separate T3 worktrees from the accepted C base. Each worktree has one writer and its own build and fixture paths. Only the orchestrator writes to the milestone branch. The E worktree owns catalogue expectations in `DetectorRegistryTests.swift`; D owns its operation-vocabulary assertion. Verify E again on the integrated D base.
+
+F can begin after acceptance of D's operation interfaces. F's integrated gate also includes E. G's independent fixture preparation can proceed before its native gate, which requires E and F. H depends on G's accepted evidence and the owner's per-ID grant authorization. Each phase retains its scope audit, two independent read-only reviews, orchestrator verification, and individual commit boundary. The deadline does not waive any gate. The pull request targets `main`; merge and release remain separate owner decisions.
+
+[M14-E catalogue brief](M14-E-python-catalogue.md)
 
 The reviewers worked independently, read-only, in separate [Tern](https://stencil.so/tern#script)
 terminals (Tern `0.9.39`, build `9ca0ebf`). Both explicitly approved the same final candidate:
