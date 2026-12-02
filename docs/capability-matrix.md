@@ -1,6 +1,7 @@
 # Capability matrix
 
-Status: **M11-F deliverable, updated for M13 native Homebrew management.**
+Status: **M11-F deliverable, updated for M13 native Homebrew management and M14-E Python
+catalogue declarations.**
 One row per bundled detector, in registry order. The source of truth is
 [`Sources/AgentLensCore/Detectors/DefaultDetectors.json`](../Sources/AgentLensCore/Detectors/DefaultDetectors.json);
 every identity claim below is copied from the frozen
@@ -13,10 +14,21 @@ parses this table and fails if a row disagrees with the registry or a cell break
   It never proves a vendor installation, and an unobserved vendor layout is never called
   "verified".
 - `declared packages` are candidate identities copied from the registry. A declaration is never
-  ownership proof, install proof, or mutation authority.
+  ownership proof, install proof, or mutation authority. The M11 packet marks PyPI `aider-chat`
+  and `hermes-agent` as non-declarable under M11; M14-E declares both read-only, with no Python
+  mutation grant, so the earlier ruling is superseded only for the read-only declaration.
 - `latest-check` `yes` means the shipped read-only latest probe can query that ecosystem. A
   declared cask now lists `yes: homebrewCask` beside any npm/formula probes (M13-B ships the
-  read-only cask latest-check); it still never implies a cask mutation.
+  read-only cask latest-check); it still never implies a cask mutation. The two Python segments
+  exist only for an entry that declares that manager, and they are always last.
+- The Python `latest-check` segments are conditional vocabulary, not an unconditional capability.
+  `yes: uvTool (affirmative verified public-PyPI provenance only)` means a PyPI request happens
+  only after local ownership proof shows the affirmative single public default uv index record
+  (exact `https://pypi.org/simple`, default, simple, `explicit = false`, no direct source). An
+  ordinary implicit uv index leaves provenance unknown. `yes: pip (conditional affirmative
+  verified public-PyPI provenance only, current supported pip/pipx layouts report unknown)` means
+  every currently supported named pip/pipx layout carries unknown index provenance, so it performs
+  no PyPI request and no cache access; the vocabulary exists for a future affirmative pip proof.
 - `Update` / `Uninstall` `yes` uses the exact grammar in this table. The only accepted affirmative
   segments are:
   - `yes: npm (verified npm-global copies only)`
@@ -32,6 +44,12 @@ parses this table and fails if a row disagrees with the registry or a cell break
   Homebrew cask copies only)`). No other `yes` spelling is accepted. Every row without an
   accepted and matching manager is `informational: <non-empty reason>` or `disabled: <non-empty
   reason>`; the reason cannot be empty, even though the cell itself is non-empty.
+- There is **no** positive Python mutation segment in M14-E. `AcceptedOperation` has no `pip` case,
+  so `yes: pip ...` is never a valid Update/Uninstall cell, and a `yes: uvTool ...` claim fails the
+  agreement rules until the owner authorizes per-ID uv grants and H adds the accepted
+  `uvToolUpdate` / `uvToolUninstall` grammar. Python declarations in this phase are read-only
+  candidates: a verified uv tool copy is informational, and a verified pip copy is a read-only
+  diagnostic. No Python operation claim exists anywhere in this table.
 - The native app offers Homebrew Update for an available update bound to the current selection
   and matching manager, and Uninstall for the exact verified selection. Both require the
   matching accepted operation. Preparation and confirmation recheck eligibility; casks with
@@ -48,8 +66,8 @@ parses this table and fails if a row disagrees with the registry or a cell break
 | claude | Claude Code | aiAgent | synthetic singleDirectory | npm:@anthropic-ai/claude-code; homebrewCask:claude-code; homebrewCask:claude-code@latest | yes: npm; yes: homebrewCask | informational: no accepted mutation scenario (M11) | informational: no accepted mutation scenario (M11) | The native launcher `~/.local/bin/claude` is a symlink into a `versions/` store, which is not a fixture or a search root; background auto-update is vendor-owned; the npm package relies on an optional platform dependency and a postinstall link, so a missing dependency yields unknown version, never an error; both casks classify `standalone`; stable and latest are separate cask channels. |
 | gemini | Gemini CLI | aiAgent | synthetic npmGlobal | npm:@google/gemini-cli; homebrewFormula:gemini-cli | yes: npm; yes: homebrewFormula | informational: no accepted mutation scenario (M11) | informational: no accepted mutation scenario (M11) | Formula `gemini-cli` is DEPRECATED 2026-06-18 (`unsupported`) and DISABLED 2026-12-18; the recommended replacement cask is `antigravity-cli`; the upstream transition banner says Gemini CLI was replaced by Antigravity CLI on 2026-06-18; MacPorts and npx install routes are not declarable in M11; the Cellar tree is a declaration, not an observed installation. |
 | cline | Cline CLI | aiAgent | synthetic npmGlobal | npm:cline; homebrewFormula:cline | yes: npm; yes: homebrewFormula | informational: no accepted mutation scenario (M11) | informational: no accepted mutation scenario (M11) | Formula `cline` is DEPRECATED 2026-05-18 (non-FOSS SDK and pre-built binaries) and DISABLED 2027-05-18; the personal signature shim `~/.local/shims/cline` is not a layout, root, or fixture; npm under the Homebrew prefix is not a formula (`/lib/node_modules/` after resolution); `cline update` is vendor-owned. |
-| hermes | Hermes | aiAgent | synthetic singleDirectory | homebrewFormula:hermes-agent | yes: homebrewFormula | yes: homebrewFormula (verified Homebrew formula copies only) | yes: homebrewFormula (verified Homebrew formula copies only) | A git-checkout install classifies `standalone`; PyPI `hermes-agent` is documented but not declarable in M11; second executables `hermes-agent` and `hermes-acp` are known limits, not detectors; the multi-field version line yields its first token (`Hermes Agent v0.23.1 ...`); `hermes update` and `hermes uninstall` are vendor-owned. |
-| aider | Aider | aiCodingTool | synthetic singleDirectory | homebrewFormula:aider | yes: homebrewFormula | yes: homebrewFormula (verified Homebrew formula copies only) | yes: homebrewFormula (verified Homebrew formula copies only) | Cold start measured 3747 ms, above the 3 s version-query budget, so a cold start yields unknown version (safe, never guessed); uv, pip, and pipx `aider-chat` are not declarable in M11; the vendor warns that system package managers often install incorrect dependencies. |
+| hermes | Hermes | aiAgent | synthetic singleDirectory | homebrewFormula:hermes-agent; uvTool:hermes-agent; pip:hermes-agent | yes: homebrewFormula; yes: uvTool (affirmative verified public-PyPI provenance only); yes: pip (conditional affirmative verified public-PyPI provenance only, current supported pip/pipx layouts report unknown) | yes: homebrewFormula (verified Homebrew formula copies only) | yes: homebrewFormula (verified Homebrew formula copies only) | A git-checkout install classifies `standalone`, and the observed `~/.local/bin/hermes` standalone wrapper is a 76-byte `/bin/sh` wrapper exec'ing `~/.hermes/hermes-agent/.hermes/bin/hermes`, so it has no manager proof and gets no PyPI check; uv tool `hermes-agent` is a declared read-only candidate whose index provenance is unknown unless the receipt records the sole supported public default index, and the pip/pipx routes are read-only diagnostics whose index provenance is unknown, so they never query PyPI; no uv operation grant exists before a separate `hermes-agent` acceptance scenario; second executables `hermes-agent` and `hermes-acp` are known limits, not detectors; the multi-field version line yields its first token (`Hermes Agent v0.23.1 ...`); `hermes update` and `hermes uninstall` are vendor-owned. |
+| aider | Aider | aiCodingTool | synthetic singleDirectory | homebrewFormula:aider; uvTool:aider-chat; pip:aider-chat | yes: homebrewFormula; yes: uvTool (affirmative verified public-PyPI provenance only); yes: pip (conditional affirmative verified public-PyPI provenance only, current supported pip/pipx layouts report unknown) | yes: homebrewFormula (verified Homebrew formula copies only) | yes: homebrewFormula (verified Homebrew formula copies only) | Cold start measured 3747 ms, above the 3 s version-query budget, so a cold start yields unknown version (safe, never guessed); `uv tool install aider-chat` places the environment at `<uv-tool-dir>/aider-chat` and its shim in `uv tool dir --bin`, usually `~/.local/bin`, which is now an extra search root; an ordinary implicit uv index is not affirmative evidence, so its index provenance is unknown and it gets no PyPI check — only a receipt with the sole supported public default index record authorizes one; pip and pipx `aider-chat` layouts are read-only diagnostics whose index provenance is unknown, so they never query PyPI; no uv operation grant exists before the `aider-chat` acceptance scenario; the vendor warns that system package managers often install incorrect dependencies. |
 | goose | Goose | aiCodingTool | synthetic singleDirectory | homebrewFormula:block-goose-cli | yes: homebrewFormula | yes: homebrewFormula (verified Homebrew formula copies only) | yes: homebrewFormula (verified Homebrew formula copies only) | The basename `goose` is shared with pressly formula `goose` (3.30.1); any mutation identity is the declared formula `block-goose-cli`, never the basename; desktop cask `block-goose` is excluded; the formula installs helper binaries `generate_manpages` and `mcp_conformance_driver`; the script default `~/.local/bin/goose` is a different layout. |
 | kiro-cli | Kiro CLI | aiCodingTool | synthetic singleDirectory | homebrewCask:kiro-cli | yes: homebrewCask | yes: homebrewCask (verified Homebrew cask copies only) | yes: homebrewCask (verified Homebrew cask copies only) | Never detect `kiro` (the IDE/router); formula `kiro-cli` does not exist, the cask is the only frozen package; the installer `--version <semver>` option is not the CLI query; the DMG `Kiro CLI.app` surface is excluded; `kiro-cli update` and `kiro-cli uninstall` are vendor-owned. |
 | omp | Oh My Pi | aiHarness | synthetic singleDirectory | npm:@oh-my-pi/pi-coding-agent; homebrewFormula:can1357/tap/omp | yes: npm; yes: homebrewFormula | informational: no accepted mutation scenario (M11) | informational: no accepted mutation scenario (M11) | npm `@oh-my-pi/cli` is a different project and is excluded (404 on 2026-11-12); the `/opt/homebrew/bin/omp` copy resolves to a Tern store, not the tap, and classifies `standalone`; bun is documented but not declarable in M11; the tap formula test corroborates the query but is not an installation. |
@@ -64,6 +82,19 @@ Source classification is a heuristic: a resolved path containing `/lib/node_modu
 `standalone`. Therefore cask binaries under a Homebrew prefix, script installs, uv/pip/pipx
 installs, git checkouts, and Tern stores all classify `standalone`; npm globals under
 `/opt/homebrew/lib/node_modules` classify `npm`; a Homebrew-prefix path is not formula proof.
+
+Python declarations change no classifier and no ownership rule. A uv tool entry point or a pip/pipx
+script resolves outside `/Cellar/` and `/lib/node_modules/`, so it classifies `standalone`; only the
+manager's own local proof (receipt and roots for uv, environment and distribution metadata for pip)
+can verify it, and neither is inferred from the classifier, the basename, or a missing
+`direct_url.json`. Latest-check admission additionally requires affirmative public-PyPI provenance,
+so a verified-but-unknown-provenance Python copy stays informational and performs no request.
+Latest-check cells keep the fixed order `npm`, `homebrewFormula`, `homebrewCask`, `uvTool`, `pip`,
+appending the Python managers after the existing ones.
+
+A `uvTool` or `pip` declaration is a candidate identity only. Both Python routes remain
+informational in M14-E: a verified uv tool copy offers no Update/Uninstall action, and a verified
+pip copy is a read-only diagnostic with pipx, venv, PEP 668, or shared-prefix guidance.
 
 The `standalone classification` is not ownership proof. A verified cask copy is Homebrew-owned
 when the declared cask proof succeeds (Caskroom membership and the manager's own install record),

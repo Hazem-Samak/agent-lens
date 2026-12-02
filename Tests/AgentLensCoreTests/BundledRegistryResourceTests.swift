@@ -616,6 +616,66 @@ private let distinctDecoyRegistry = #"""
     #expect(outcome == .absent)
 }
 
+// MARK: - M14-E Python declarations are read-only candidates
+
+@Test func bundledRegistryDeclaresReadOnlyPythonCandidatesOnlyForAiderAndHermes() throws {
+    let definitions = try DetectorRegistry.loadDefault()
+
+    // Aider and Hermes are the only entries with a Python candidate, and each dictionary order is
+    // formula, then uvTool, then pip. A declaration is a candidate identity, never ownership or a
+    // mutation grant.
+    let pythonDeclaringIDs = definitions
+        .filter { definition in
+            definition.packages.contains { $0.manager == .uvTool || $0.manager == .pip }
+        }
+        .map(\.id)
+    #expect(pythonDeclaringIDs == ["hermes", "aider"])
+
+    let hermes = try #require(definitions.first { $0.id == "hermes" })
+    #expect(hermes.packages == [
+        try DeclaredPackage(manager: .homebrewFormula, name: "hermes-agent"),
+        try DeclaredPackage(manager: .uvTool, name: "hermes-agent"),
+        try DeclaredPackage(manager: .pip, name: "hermes-agent"),
+    ])
+
+    let aider = try #require(definitions.first { $0.id == "aider" })
+    #expect(aider.packages == [
+        try DeclaredPackage(manager: .homebrewFormula, name: "aider"),
+        try DeclaredPackage(manager: .uvTool, name: "aider-chat"),
+        try DeclaredPackage(manager: .pip, name: "aider-chat"),
+    ])
+    // `uv tool install aider-chat` puts its shim in `uv tool dir --bin`, normally `~/.local/bin`,
+    // so the detector needs that documented root even when the login shell omits it.
+    #expect(aider.extraSearchRoots == ["~/.local/bin"])
+    #expect(hermes.extraSearchRoots == ["~/.local/bin"])
+
+    // Binding do-not-declare set: these entries acquire no Python candidate in M14-E.
+    for id in ["goose", "dsh", "agy"] {
+        let definition = try #require(definitions.first { $0.id == id })
+        #expect(
+            !definition.packages.contains { $0.manager == .uvTool },
+            "\(id) must not declare a uvTool candidate"
+        )
+        #expect(
+            !definition.packages.contains { $0.manager == .pip },
+            "\(id) must not declare a pip candidate"
+        )
+    }
+
+    // The whole bundled catalogue stays read-only for Python: no Python operation is granted, and
+    // the existing Homebrew grants on both rows are preserved.
+    for definition in definitions {
+        #expect(
+            !definition.acceptedOperations.contains {
+                $0.rawValue.hasPrefix("uvTool") || $0.rawValue.hasPrefix("pip")
+            },
+            "\(definition.id) must not carry a Python accepted operation in M14-E"
+        )
+    }
+    #expect(hermes.acceptedOperations == [.homebrewFormulaUpdate, .homebrewFormulaUninstall])
+    #expect(aider.acceptedOperations == [.homebrewFormulaUpdate, .homebrewFormulaUninstall])
+}
+
 // MARK: - The lazy fallback is invoked exactly 0 or 1 times
 //
 // These count ACTUAL invocations of the injected fallback through the same production seam.

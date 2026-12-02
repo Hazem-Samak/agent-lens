@@ -176,10 +176,13 @@ private func registryJSON(_ detectors: [String], schemaVersion: Int = 2) -> Stri
     #expect(definitions[5].uninstallInstructionsURL == nil)
 
     // M11-D collision batch: identity rows copied from docs/catalogue-identities.md.
+    // M14-E appends the read-only Python candidates after the formula declaration.
     #expect(definitions[6].displayName == "Hermes")
     #expect(definitions[6].extraSearchRoots == ["~/.local/bin"])
     #expect(definitions[6].packages == [
         try DeclaredPackage(manager: .homebrewFormula, name: "hermes-agent"),
+        try DeclaredPackage(manager: .uvTool, name: "hermes-agent"),
+        try DeclaredPackage(manager: .pip, name: "hermes-agent"),
     ])
     #expect(definitions[6].informationURL?.absoluteString
             == "https://hermes-agent.nousresearch.com/docs/getting-started/installation")
@@ -187,9 +190,12 @@ private func registryJSON(_ detectors: [String], schemaVersion: Int = 2) -> Stri
             == "https://hermes-agent.nousresearch.com/docs/getting-started/updating#uninstalling")
 
     #expect(definitions[7].displayName == "Aider")
-    #expect(definitions[7].extraSearchRoots.isEmpty)
+    // `uv tool install aider-chat` writes its shim to `uv tool dir --bin` (~/.local/bin).
+    #expect(definitions[7].extraSearchRoots == ["~/.local/bin"])
     #expect(definitions[7].packages == [
         try DeclaredPackage(manager: .homebrewFormula, name: "aider"),
+        try DeclaredPackage(manager: .uvTool, name: "aider-chat"),
+        try DeclaredPackage(manager: .pip, name: "aider-chat"),
     ])
     #expect(definitions[7].informationURL?.absoluteString == "https://aider.chat/docs/install.html")
     #expect(definitions[7].uninstallInstructionsURL == nil)
