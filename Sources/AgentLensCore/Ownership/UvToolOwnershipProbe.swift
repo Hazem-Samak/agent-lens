@@ -23,6 +23,9 @@ enum UvToolOwnershipProbe {
     static let maximumDirectURLBytes = 64 * 1024
     static let maximumInstallerBytes = 4 * 1024
     static let maximumEntries = 256
+    /// A console-script roster larger than this is refused rather than partially proved. No
+    /// observed tool declared anywhere near this many entry points.
+    static let maximumManagedShims = 64
 
     struct Roots: Equatable, Sendable {
         let toolDirPath: String
@@ -31,14 +34,30 @@ enum UvToolOwnershipProbe {
         let binDir: DirectoryIdentity
     }
 
-    private struct IndexRecord {
+    private struct IndexRecord: Sendable {
         let url: String
         let explicit: Bool?
         let isDefault: Bool?
         let format: String?
     }
 
-    private struct Receipt {
+    /// One parsed receipt requirement. `specifier` is the raw recorded operand text (for example
+    /// `==0.85.0`); the display string in `Receipt.constraints` never authorizes a mutation.
+    private struct Requirement: Equatable, Sendable {
+        let name: String
+        let specifier: String?
+    }
+
+    /// One parsed receipt console-script entry point.
+    private struct Entrypoint: Equatable, Sendable {
+        let name: String
+        let installPath: String
+        let from: String
+    }
+
+    private struct Receipt: Sendable {
+        let requirements: [Requirement]
+        let entrypoints: [Entrypoint]
         let constraints: [String]
         let extras: [String]
         let entrypointInstallPath: String
@@ -46,6 +65,16 @@ enum UvToolOwnershipProbe {
         let topLevelIndexURL: String?
         let noIndex: Bool?
         let directSource: Bool
+    }
+
+    /// Mutation-only proof additions. Nil for the read-only M14-B verification, which therefore
+    /// keeps exactly its previous results: a layout that fails one of these stricter checks still
+    /// verifies as a read-only ownership diagnostic.
+    private struct MutationBinding: Sendable {
+        let baseInterpreter: ObservedExecutable?
+        let baseHome: DirectoryIdentity?
+        let basePrefix: DirectoryIdentity?
+        let managedShims: [UvToolManagedShim]
     }
 
     private struct Proof: Sendable {
@@ -75,6 +104,9 @@ enum UvToolOwnershipProbe {
         let scriptPath: String
         let script: FileIdentity
         let interpreter: ObservedExecutable
+        let packageDirectoryName: String
+        let receiptValue: Receipt
+        var mutation: MutationBinding?
         let optionalFiles: [(path: String, identity: FileIdentity)]
         let absenceChecks: [(directory: DirectoryIdentity, name: String)]
 
@@ -138,8 +170,60 @@ enum UvToolOwnershipProbe {
                     in: check.directory, name: check.name
                 ) == .absent else { return .proofChanged }
             }
+            if let mutation {
+                // Every mutation proof revalidation re-lists the bounded tool root. A late sibling
+                // whose name normalizes to the same package makes a bare package argument
+                // ambiguous, and the environment directory itself must remain the exact lexical
+                // child of the verified tool root.
+                guard envRootPath == roots.toolDir.canonicalPath + "/" + packageDirectoryName,
+                      UvToolOwnershipProbe.targetUniqueness(
+                        roots: roots,
+                        packageName: packageName,
+                        packageDirectoryName: packageDirectoryName
+                      )
+                else { return .proofChanged }
+                if let baseInterpreter = mutation.baseInterpreter,
+                   let baseHome = mutation.baseHome,
+                   let basePrefix = mutation.basePrefix {
+                    guard FileIdentityObserver.observeExecutable(
+                        entryPath: baseInterpreter.entryPath
+                    ) == baseInterpreter,
+                    FileIdentityObserver.observeDirectory(
+                        path: baseHome.canonicalPath
+                    ) == baseHome,
+                    FileIdentityObserver.observeDirectory(
+                        path: basePrefix.canonicalPath
+                    ) == basePrefix
+                    else { return .proofChanged }
+                }
+                for managed in mutation.managedShims {
+                    guard managed.scriptPath == binDirPath + "/" + managed.name,
+                          UvToolOwnershipProbe.isSymbolicLink(
+                            in: roots.binDir, name: managed.name
+                          ),
+                          FileIdentityObserver.observeExecutable(
+                            entryPath: managed.installPath
+                          ) == managed.shim,
+                          PythonProofSupport.revalidateFile(
+                            in: binDir,
+                            name: managed.name,
+                            identity: managed.script,
+                            maximumBytes: maximumRecordBytes
+                          )
+                    else { return .proofChanged }
+                }
+            }
             return nil
         }
+    }
+
+    /// Everything one read-only verification establishes. `verify` and `verifyForMutation` share
+    /// this single pipeline so the mutation proof never re-derives ownership from weaker facts.
+    private struct Established: Sendable {
+        let installation: VerifiedInstallation
+        let proof: Proof
+        let pyvenv: [String: String]
+        let recordData: Data
     }
 
     static func verify(
@@ -149,8 +233,32 @@ enum UvToolOwnershipProbe {
         environment: ShellEnvironment,
         runner: UpdateCommandRunner
     ) async -> InstallationOwnershipOutcome {
-        if let reason = revalidate(selection: selection, manager: manager) {
+        switch await establish(
+            definition: definition,
+            selection: selection,
+            manager: manager,
+            environment: environment,
+            runner: runner
+        ) {
+        case .failure(let reason):
             return .unknown(reason)
+        case .success(let established):
+            if let reason = established.proof.revalidate() { return .unknown(reason) }
+            return .verified(established.installation)
+        }
+    }
+
+    /// The single ownership pipeline. `verify` publishes its read-only result; the mutation entry
+    /// points below add their stricter evidence to the returned proof without weakening this one.
+    private static func establish(
+        definition: DetectorDefinition,
+        selection: ObservedExecutable,
+        manager: ObservedExecutable,
+        environment: ShellEnvironment,
+        runner: UpdateCommandRunner
+    ) async -> Result<Established, InstallationOwnershipReason> {
+        if let reason = revalidate(selection: selection, manager: manager) {
+            return .failure(reason)
         }
         let roots: Roots
         switch await resolveRoots(
@@ -159,17 +267,17 @@ enum UvToolOwnershipProbe {
             environment: environment,
             runner: runner
         ) {
-        case .failure(let reason): return .unknown(reason)
+        case .failure(let reason): return .failure(reason)
         case .success(let value): roots = value
         }
         if let reason = revalidate(selection: selection, manager: manager) {
-            return .unknown(reason)
+            return .failure(reason)
         }
 
         guard let envRootPath = environmentRoot(for: selection, executableName: definition.executableName),
               let envRoot = PythonProofSupport.observePlainDirectory(envRootPath),
               FileIdentityObserver.isStrictDescendant(envRoot.canonicalPath, of: roots.toolDir.canonicalPath)
-        else { return .unknown(.managerRootMismatch) }
+        else { return .failure(.managerRootMismatch) }
 
         let targetComponents = URL(fileURLWithPath: selection.canonicalTarget)
             .standardizedFileURL.pathComponents
@@ -179,14 +287,14 @@ enum UvToolOwnershipProbe {
               Array(targetComponents.prefix(rootComponents.count)) == rootComponents,
               targetComponents[rootComponents.count + 1] == "bin",
               targetComponents.last == definition.executableName
-        else { return .unknown(.managerRootMismatch) }
+        else { return .failure(.managerRootMismatch) }
         let packageDirectoryName = targetComponents[rootComponents.count]
         let declaredUv = definition.packages.filter { $0.manager == .uvTool }
         let packageMatches = declaredUv.filter {
             PythonPackageIdentity.normalized($0.name) == PythonPackageIdentity.normalized(packageDirectoryName)
         }
         guard packageMatches.count == 1, let declared = packageMatches.first else {
-            return .unknown(packageMatches.isEmpty ? .noMatchingPackage : .ambiguousOwnership)
+            return .failure(packageMatches.isEmpty ? .noMatchingPackage : .ambiguousOwnership)
         }
 
         let binDirPath = roots.binDirPath
@@ -196,11 +304,11 @@ enum UvToolOwnershipProbe {
         guard selection.entryPath == expectedShimPath,
               let shim = FileIdentityObserver.observeExecutable(entryPath: expectedShimPath),
               shim == selection
-        else { return .unknown(.managerEntryMismatch) }
+        else { return .failure(.managerEntryMismatch) }
 
         let envBinPath = envRoot.canonicalPath + "/bin"
         guard let envBinDir = PythonProofSupport.observePlainDirectory(envBinPath) else {
-            return .unknown(.unsupportedInstallationLayout)
+            return .failure(.unsupportedInstallationLayout)
         }
 
         let receiptRead: PythonProofSupport.BoundedFile
@@ -209,25 +317,25 @@ enum UvToolOwnershipProbe {
             name: "uv-receipt.toml",
             maximumBytes: maximumReceiptBytes
         ) {
-        case .failure(let reason): return .unknown(reason)
+        case .failure(let reason): return .failure(reason)
         case .success(let value): receiptRead = value
         }
         let receipt: Receipt
         switch parseReceipt(receiptRead.data, packageName: declared.name, executableName: definition.executableName,
                             expectedInstallPath: expectedShimPath) {
-        case .failure(let reason): return .unknown(reason)
+        case .failure(let reason): return .failure(reason)
         case .success(let value): receipt = value
         }
 
         let pyvenvRead: PythonProofSupport.BoundedFile
         switch PythonProofSupport.readFile(in: envRoot, name: "pyvenv.cfg", maximumBytes: maximumPyvenvBytes) {
-        case .failure(let reason): return .unknown(reason)
+        case .failure(let reason): return .failure(reason)
         case .success(let value): pyvenvRead = value
         }
         guard let pyvenv = PythonProofSupport.parsePyvenv(pyvenvRead.data),
               let interpreterVersion = pyvenv["version_info"] ?? pyvenv["version"] ?? pyvenv["version_info "],
               !interpreterVersion.isEmpty
-        else { return .unknown(.manifestInvalid) }
+        else { return .failure(.manifestInvalid) }
 
         let scriptRead: PythonProofSupport.BoundedFile
         switch PythonProofSupport.readFile(
@@ -235,7 +343,7 @@ enum UvToolOwnershipProbe {
             name: definition.executableName,
             maximumBytes: maximumRecordBytes
         ) {
-        case .failure(let reason): return .unknown(reason)
+        case .failure(let reason): return .failure(reason)
         case .success(let value): scriptRead = value
         }
         guard let interpreterPath = PythonProofSupport.shebangInterpreter(scriptRead.data),
@@ -248,13 +356,13 @@ enum UvToolOwnershipProbe {
               PythonProofSupport.isPythonInterpreterName(
                 URL(fileURLWithPath: interpreter.entryPath).lastPathComponent
               )
-        else { return .unknown(.unsupportedInstallationLayout) }
+        else { return .failure(.unsupportedInstallationLayout) }
 
         guard let distribution = locateDistribution(
             envRoot: envRoot,
             interpreterVersion: interpreterVersion,
             packageNames: [declared.name]
-        ) else { return .unknown(.unsupportedInstallationLayout) }
+        ) else { return .failure(.unsupportedInstallationLayout) }
         let sitePackagesPath = distribution.sitePackagesPath
         let sitePackages = distribution.sitePackages
         let distInfoPath = distribution.distInfoPath
@@ -266,12 +374,12 @@ enum UvToolOwnershipProbe {
             name: "INSTALLER",
             maximumBytes: maximumInstallerBytes
         ) {
-        case .failure(let reason): return .unknown(reason)
+        case .failure(let reason): return .failure(reason)
         case .success(let value): installerRead = value
         }
         guard String(decoding: installerRead.data, as: UTF8.self)
             .trimmingCharacters(in: .whitespacesAndNewlines) == "uv"
-        else { return .unknown(.unsupportedSource) }
+        else { return .failure(.unsupportedSource) }
 
         let metadataRead: PythonProofSupport.BoundedFile
         switch PythonProofSupport.readFile(
@@ -279,13 +387,13 @@ enum UvToolOwnershipProbe {
             name: "METADATA",
             maximumBytes: maximumMetadataBytes
         ) {
-        case .failure(let reason): return .unknown(reason)
+        case .failure(let reason): return .failure(reason)
         case .success(let value): metadataRead = value
         }
         guard let metadata = PythonProofSupport.parseMetadata(metadataRead.data),
               PythonPackageIdentity.normalized(metadata.name) == PythonPackageIdentity.normalized(declared.name),
               !metadata.version.isEmpty
-        else { return .unknown(.packageNameMismatch) }
+        else { return .failure(.packageNameMismatch) }
 
         let recordRead: PythonProofSupport.BoundedFile
         switch PythonProofSupport.readFile(
@@ -293,7 +401,7 @@ enum UvToolOwnershipProbe {
             name: "RECORD",
             maximumBytes: maximumRecordBytes
         ) {
-        case .failure(let reason): return .unknown(reason)
+        case .failure(let reason): return .failure(reason)
         case .success(let value): recordRead = value
         }
         switch PythonProofSupport.verifyRecord(
@@ -304,7 +412,7 @@ enum UvToolOwnershipProbe {
             executableName: definition.executableName,
             allowPipxNormalization: false
         ) {
-        case .failure(let reason): return .unknown(reason)
+        case .failure(let reason): return .failure(reason)
         case .success: break
         }
 
@@ -316,19 +424,19 @@ enum UvToolOwnershipProbe {
             in: distInfo,
             name: "entry_points.txt"
         )
-        if entryPointsNode == .error { return .unknown(.manifestUnreadable) }
+        if entryPointsNode == .error { return .failure(.manifestUnreadable) }
         if entryPointsNode == .present {
             switch PythonProofSupport.readFile(
                 in: distInfo,
                 name: "entry_points.txt",
                 maximumBytes: maximumEntryPointsBytes
             ) {
-            case .failure(let reason): return .unknown(reason)
+            case .failure(let reason): return .failure(reason)
             case .success(let value):
                 guard PythonProofSupport.consoleScriptDeclared(
                     value.data,
                     executableName: definition.executableName
-                ) else { return .unknown(.executableNotDeclared) }
+                ) else { return .failure(.executableNotDeclared) }
                 optionalFiles.append((entryPointsPath, value.identity))
             }
         } else {
@@ -341,14 +449,14 @@ enum UvToolOwnershipProbe {
             in: distInfo,
             name: "direct_url.json"
         )
-        if directURLNode == .error { return .unknown(.manifestUnreadable) }
+        if directURLNode == .error { return .failure(.manifestUnreadable) }
         if directURLNode == .present {
             switch PythonProofSupport.readFile(
                 in: distInfo,
                 name: "direct_url.json",
                 maximumBytes: maximumDirectURLBytes
             ) {
-            case .failure(let reason): return .unknown(reason)
+            case .failure(let reason): return .failure(reason)
             case .success(let value):
                 optionalFiles.append((directURLPath, value.identity))
             }
@@ -412,11 +520,333 @@ enum UvToolOwnershipProbe {
             scriptPath: scriptRead.identity.canonicalPath,
             script: scriptRead.identity,
             interpreter: interpreter,
+            packageDirectoryName: packageDirectoryName,
+            receiptValue: receipt,
+            mutation: nil,
             optionalFiles: optionalFiles,
             absenceChecks: absenceChecks
         )
-        if let reason = proof.revalidate() { return .unknown(reason) }
-        return .verified(verified)
+        return .success(Established(
+            installation: verified,
+            proof: proof,
+            pyvenv: pyvenv,
+            recordData: recordRead.data
+        ))
+    }
+
+    // MARK: Mutation evidence (M14-D)
+
+    /// The stricter proof a `uv tool upgrade` preparation requires. It starts from the single
+    /// M14-B pipeline above and adds: every receipt-declared managed shim, the current base
+    /// interpreter taken from `pyvenv.cfg` and the live venv interpreter link, and a unique
+    /// deletion target. A layout that fails only these additions still verifies read-only through
+    /// `verify`, which is why B's published results are unchanged.
+    static func verifyForUpdate(
+        definition: DetectorDefinition,
+        selection: ObservedExecutable,
+        manager: ObservedExecutable,
+        environment: ShellEnvironment,
+        runner: UpdateCommandRunner
+    ) async -> Result<UvToolMutationEvidence, UvToolMutationProofFailure> {
+        await verifyForMutation(
+            definition: definition,
+            selection: selection,
+            manager: manager,
+            environment: environment,
+            runner: runner,
+            requireBaseInterpreter: true
+        )
+    }
+
+    /// `uv tool uninstall` never touches the interpreter, so its proof does not require the base
+    /// interpreter binding. Every managed shim and the deletion target are still required.
+    static func verifyForUninstall(
+        definition: DetectorDefinition,
+        selection: ObservedExecutable,
+        manager: ObservedExecutable,
+        environment: ShellEnvironment,
+        runner: UpdateCommandRunner
+    ) async -> Result<UvToolMutationEvidence, UvToolMutationProofFailure> {
+        await verifyForMutation(
+            definition: definition,
+            selection: selection,
+            manager: manager,
+            environment: environment,
+            runner: runner,
+            requireBaseInterpreter: false
+        )
+    }
+
+    private static func verifyForMutation(
+        definition: DetectorDefinition,
+        selection: ObservedExecutable,
+        manager: ObservedExecutable,
+        environment: ShellEnvironment,
+        runner: UpdateCommandRunner,
+        requireBaseInterpreter: Bool
+    ) async -> Result<UvToolMutationEvidence, UvToolMutationProofFailure> {
+        let established: Established
+        switch await establish(
+            definition: definition,
+            selection: selection,
+            manager: manager,
+            environment: environment,
+            runner: runner
+        ) {
+        case .failure(let reason): return .failure(.ownership(reason))
+        case .success(let value): established = value
+        }
+
+        let shims: [UvToolManagedShim]
+        switch proveManagedShims(
+            established: established,
+            executableName: definition.executableName,
+            selection: selection
+        ) {
+        case .failure(let failure): return .failure(failure)
+        case .success(let value): shims = value
+        }
+
+        guard deletionTargetIsUnique(established: established) else {
+            return .failure(.deletionTarget)
+        }
+
+        var binding = MutationBinding(
+            baseInterpreter: nil, baseHome: nil, basePrefix: nil, managedShims: shims
+        )
+        if requireBaseInterpreter {
+            switch proveBaseInterpreter(
+                pyvenv: established.pyvenv,
+                venvInterpreter: established.proof.interpreter,
+                envRoot: established.proof.envRoot
+            ) {
+            case .failure(let failure): return .failure(failure)
+            case .success(let value):
+                binding = MutationBinding(
+                    baseInterpreter: value.interpreter,
+                    baseHome: value.home,
+                    basePrefix: value.prefix,
+                    managedShims: shims
+                )
+            }
+        }
+
+        var mutableProof = established.proof
+        mutableProof.mutation = binding
+        if let reason = mutableProof.revalidate() { return .failure(.ownership(reason)) }
+        let proof = mutableProof
+        // A single environment whose directory name normalizes to the package but is not the
+        // canonical uv spelling would let uv resolve a different directory from the bare name.
+        guard proof.packageDirectoryName
+            == PythonPackageIdentity.normalized(proof.packageName) else {
+            return .failure(.noncanonicalEnvironment)
+        }
+
+        let environmentFacts = established.installation.pythonEnvironment
+        let evidence = UvToolMutationEvidence(
+            packageName: established.installation.packageName,
+            normalizedPackageName: PythonPackageIdentity.normalized(
+                established.installation.packageName
+            ),
+            installation: established.installation,
+            manager: proof.manager,
+            selection: proof.selection,
+            toolDirPath: proof.roots.toolDirPath,
+            toolDir: proof.roots.toolDir,
+            binDirPath: proof.roots.binDirPath,
+            binDir: proof.roots.binDir,
+            installationRoot: proof.envRoot,
+            envBin: proof.binDir,
+            packageDirectoryName: proof.packageDirectoryName,
+            proofIdentities: UvToolProofIdentities(
+                receipt: proof.receipt,
+                pyvenv: proof.pyvenv,
+                metadata: proof.metadata,
+                record: proof.record
+            ),
+            baseInterpreter: binding.baseInterpreter,
+            baseHome: binding.baseHome,
+            basePrefix: binding.basePrefix,
+            interpreterVersion: environmentFacts?.interpreterVersion ?? "",
+            managedShims: shims,
+            requirements: proof.receiptValue.requirements.enumerated().map { index, requirement in
+                UvToolRequirement(
+                    name: requirement.name,
+                    specifier: requirement.specifier,
+                    isPrimary: index == 0
+                )
+            },
+            indexProvenance: environmentFacts?.indexProvenance ?? .unknown,
+            installedVersion: environmentFacts?.installedVersion ?? "",
+            requiresPython: environmentFacts?.requiresPython,
+            revalidateEvidence: { proof.revalidate() }
+        )
+        return .success(evidence)
+    }
+
+    /// Every receipt-declared console script must be a unique simple name, a lexical direct child
+    /// of the verified shim root, a live symlink to this exact environment's owned script, and a
+    /// positive `RECORD` row of the same distribution. A missing, conflicting, foreign, ambiguous
+    /// or unsafe entry refuses the entire operation.
+    private static func proveManagedShims(
+        established: Established,
+        executableName: String,
+        selection: ObservedExecutable
+    ) -> Result<[UvToolManagedShim], UvToolMutationProofFailure> {
+        let proof = established.proof
+        let entrypoints = proof.receiptValue.entrypoints
+        guard !entrypoints.isEmpty else { return .failure(.managedShims) }
+        guard entrypoints.count <= maximumManagedShims else { return .failure(.managedShims) }
+
+        func ownership(_ reason: InstallationOwnershipReason) -> UvToolMutationProofFailure {
+            .ownership(reason)
+        }
+
+        var names = Set<String>()
+        var installPaths = Set<String>()
+        var shims: [UvToolManagedShim] = []
+        shims.reserveCapacity(entrypoints.count)
+        for entrypoint in entrypoints {
+            guard PythonProofSupport.isSimpleName(entrypoint.name),
+                  names.insert(entrypoint.name).inserted
+            else { return .failure(.managedShims) }
+            // A single-distribution tool environment only. A foreign `from` is not proven for
+            // this mutation even when the selected script itself is owned.
+            guard PythonPackageIdentity.isValidDistributionName(entrypoint.from),
+                  PythonPackageIdentity.normalized(entrypoint.from)
+                    == PythonPackageIdentity.normalized(proof.packageName)
+            else { return .failure(.managedShims) }
+            guard PythonProofSupport.isAbsolute(entrypoint.installPath) else {
+                return .failure(.managedShims)
+            }
+            let expectedPath = proof.roots.binDirPath + "/" + entrypoint.name
+            guard URL(fileURLWithPath: entrypoint.installPath).standardizedFileURL.path
+                    == expectedPath,
+                  installPaths.insert(expectedPath).inserted
+            else { return .failure(.managedShims) }
+            guard isSymbolicLink(in: proof.roots.binDir, name: entrypoint.name),
+                  let shim = FileIdentityObserver.observeExecutable(entryPath: expectedPath)
+            else { return .failure(.managedShims) }
+            let scriptPath = proof.binDirPath + "/" + entrypoint.name
+            guard shim.canonicalTarget == scriptPath else { return .failure(.managedShims) }
+            let scriptRead: PythonProofSupport.BoundedFile
+            switch PythonProofSupport.readFile(
+                in: proof.binDir,
+                name: entrypoint.name,
+                maximumBytes: maximumRecordBytes
+            ) {
+            case .failure(let reason): return .failure(ownership(reason))
+            case .success(let value): scriptRead = value
+            }
+            guard scriptRead.identity.canonicalPath == scriptPath else {
+                return .failure(.managedShims)
+            }
+            switch PythonProofSupport.verifyRecord(
+                recordData: established.recordData,
+                scriptData: scriptRead.data,
+                sitePackagesPath: proof.sitePackagesPath,
+                selectedTarget: scriptPath,
+                executableName: entrypoint.name,
+                allowPipxNormalization: false
+            ) {
+            case .failure(let reason): return .failure(ownership(reason))
+            case .success: break
+            }
+            shims.append(UvToolManagedShim(
+                name: entrypoint.name,
+                installPath: expectedPath,
+                scriptPath: scriptPath,
+                script: scriptRead.identity,
+                shim: shim
+            ))
+        }
+
+        guard let selected = shims.first(where: { $0.name == executableName }) else {
+            return .failure(.managedShims)
+        }
+        guard selection.entryPath == selected.installPath, selected.shim == selection else {
+            return .failure(.managedShims)
+        }
+        return .success(shims.sorted { $0.name < $1.name })
+    }
+
+    private struct BaseInterpreterBinding: Sendable {
+        let interpreter: ObservedExecutable
+        let home: DirectoryIdentity
+        let prefix: DirectoryIdentity
+    }
+
+    /// The current base interpreter, never the receipt's install-time `python` field. The venv's
+    /// own interpreter link is the observed spelling; `pyvenv.cfg`'s `home` must name a live
+    /// directory whose parent prefix contains the resolved interpreter. The interpreter may not
+    /// resolve back inside the tool environment (that is a copied interpreter, not a base one).
+    private static func proveBaseInterpreter(
+        pyvenv: [String: String],
+        venvInterpreter: ObservedExecutable,
+        envRoot: DirectoryIdentity
+    ) -> Result<BaseInterpreterBinding, UvToolMutationProofFailure> {
+        guard let homeText = pyvenv["home"],
+              PythonProofSupport.isAbsolute(homeText),
+              let home = FileIdentityObserver.observeDirectory(path: homeText)
+        else { return .failure(.baseInterpreter) }
+        let prefixText = (home.canonicalPath as NSString).deletingLastPathComponent
+        guard prefixText.hasPrefix("/"), prefixText != "/",
+              let prefix = FileIdentityObserver.observeDirectory(path: prefixText)
+        else { return .failure(.baseInterpreter) }
+        let basePath = venvInterpreter.canonicalTarget
+        guard let base = FileIdentityObserver.observeExecutable(entryPath: basePath),
+              base.canonicalTarget == basePath,
+              FileIdentityObserver.isStrictDescendant(
+                base.canonicalTarget, of: prefix.canonicalPath
+              ),
+              !FileIdentityObserver.isStrictDescendant(
+                base.canonicalTarget, of: envRoot.canonicalPath
+              )
+        else { return .failure(.baseInterpreter) }
+        return .success(BaseInterpreterBinding(
+            interpreter: base, home: home, prefix: prefix
+        ))
+    }
+
+    /// Exactly one entry of the verified tool root may normalize to the proved package name, and
+    /// that entry must be the proved environment directory itself, so `uv tool upgrade`/`uv tool
+    /// uninstall <name>` cannot resolve a sibling spelling.
+    private static func deletionTargetIsUnique(established: Established) -> Bool {
+        let proof = established.proof
+        return targetUniqueness(
+            roots: proof.roots,
+            packageName: proof.packageName,
+            packageDirectoryName: proof.packageDirectoryName
+        )
+    }
+
+    /// The bounded tool-root uniqueness check shared by the mutation proof and every revalidation.
+    static func targetUniqueness(
+        roots: Roots,
+        packageName: String,
+        packageDirectoryName: String
+    ) -> Bool {
+        guard let names = PythonProofSupport.listNames(
+            in: roots.toolDir, maximumEntries: maximumEntries
+        ) else { return false }
+        let normalized = PythonPackageIdentity.normalized(packageName)
+        let matches = names.filter { PythonPackageIdentity.normalized($0) == normalized }
+        return matches.count == 1 && matches[0] == packageDirectoryName
+    }
+
+    /// Anchored `fstatat(AT_SYMLINK_NOFOLLOW)` type check. A managed shim must be a symlink, never
+    /// a regular copy that happens to resolve to a same-named file.
+    static func isSymbolicLink(in directory: DirectoryIdentity, name: String) -> Bool {
+        guard PythonProofSupport.isSimpleName(name),
+              let descriptor = FileIdentityObserver.openVerifiedDirectory(
+                path: directory.canonicalPath, expected: directory
+              )
+        else { return false }
+        defer { _ = close(descriptor) }
+        var info = stat()
+        guard name.withCString({ fstatat(descriptor, $0, &info, AT_SYMLINK_NOFOLLOW) }) == 0
+        else { return false }
+        return (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFLNK)
     }
 
     /// Resolve both roots once with the same root-selection inputs the later operation will use.
@@ -617,6 +1047,7 @@ enum UvToolOwnershipProbe {
               !requirementValues.isEmpty
         else { return .failure(.manifestInvalid) }
         var requirementNames: [String] = []
+        var requirements: [Requirement] = []
         var constraints: [String] = []
         var extras: [String] = []
         var directSource = false
@@ -641,6 +1072,7 @@ enum UvToolOwnershipProbe {
             if requirement["path"] != nil || requirement["url"] != nil {
                 directSource = true
             }
+            requirements.append(Requirement(name: name, specifier: specifier))
             constraints.append(constraint)
         }
         guard PythonPackageIdentity.normalized(requirementNames[0])
@@ -652,6 +1084,7 @@ enum UvToolOwnershipProbe {
               case .array(let entrypointValues) = entrypointsValue
         else { return .failure(.manifestInvalid) }
         var matchingEntrypoints: [(name: String, installPath: String, from: String)] = []
+        var allEntrypoints: [Entrypoint] = []
         for value in entrypointValues {
             guard case .table(let entrypoint) = value else {
                 return .failure(.manifestInvalid)
@@ -662,6 +1095,7 @@ enum UvToolOwnershipProbe {
                   case .string(let installPath)? = entrypoint["install-path"],
                   case .string(let from)? = entrypoint["from"]
             else { return .failure(.unsupportedInstallationLayout) }
+            allEntrypoints.append(Entrypoint(name: name, installPath: installPath, from: from))
             if name == executableName {
                 matchingEntrypoints.append((name, installPath, from))
             }
@@ -737,6 +1171,8 @@ enum UvToolOwnershipProbe {
             }
         }
         return .success(Receipt(
+            requirements: requirements,
+            entrypoints: allEntrypoints,
             constraints: constraints,
             extras: extras,
             entrypointInstallPath: entrypoint.installPath,

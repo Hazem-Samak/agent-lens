@@ -410,19 +410,20 @@ private func collisionIdentityViolations(in definitions: [DetectorDefinition]) -
     // The complete closed vocabulary is accepted in declared order: one case per package kind and
     // operation (M13-D R4).
     let vocabulary = try DetectorRegistry.validate(data: Data(registryJSON([
-        detectorJSON(extraFields: #""acceptedOperations":["npmUpdate","npmUninstall","homebrewFormulaUpdate","homebrewFormulaUninstall","homebrewCaskUpdate","homebrewCaskUninstall"]"#)
+        detectorJSON(extraFields: #""acceptedOperations":["npmUpdate","npmUninstall","homebrewFormulaUpdate","homebrewFormulaUninstall","homebrewCaskUpdate","homebrewCaskUninstall","uvToolUpdate","uvToolUninstall"]"#)
     ]).utf8))
     #expect(vocabulary[0].acceptedOperations == [
         .npmUpdate, .npmUninstall,
         .homebrewFormulaUpdate, .homebrewFormulaUninstall,
         .homebrewCaskUpdate, .homebrewCaskUninstall,
+        .uvToolUpdate, .uvToolUninstall,
     ])
 
     try expectError(
         .invalidField(
             field: "acceptedOperations[0]",
             id: "x",
-            reason: "must be one of npmUpdate, npmUninstall, homebrewFormulaUpdate, homebrewFormulaUninstall, homebrewCaskUpdate, homebrewCaskUninstall"
+            reason: "must be one of npmUpdate, npmUninstall, homebrewFormulaUpdate, homebrewFormulaUninstall, homebrewCaskUpdate, homebrewCaskUninstall, uvToolUpdate, uvToolUninstall"
         ),
         when: #""acceptedOperations":["npmUpgrade"]"#
     )

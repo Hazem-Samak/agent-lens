@@ -114,6 +114,10 @@ public enum AcceptedOperation: String, Codable, Sendable, Equatable {
     case homebrewFormulaUninstall
     case homebrewCaskUpdate
     case homebrewCaskUninstall
+    // One case per Python `uv tool` operation (M14-D R4). A `pip` case never exists: a pip
+    // environment is informational by construction, so no declaration can make it mutable.
+    case uvToolUpdate
+    case uvToolUninstall
 }
 
 /// One declared package candidate, e.g. npm `@openai/codex` or Homebrew cask `codex`.
@@ -322,7 +326,7 @@ enum DetectorMetadataValidation {
                 throw DetectorRegistryError.invalidField(
                     field: "acceptedOperations[\(index)]",
                     id: id,
-                    reason: "must be one of npmUpdate, npmUninstall, homebrewFormulaUpdate, homebrewFormulaUninstall, homebrewCaskUpdate, homebrewCaskUninstall"
+                    reason: "must be one of npmUpdate, npmUninstall, homebrewFormulaUpdate, homebrewFormulaUninstall, homebrewCaskUpdate, homebrewCaskUninstall, uvToolUpdate, uvToolUninstall"
                 )
             }
             guard seen.insert(operation).inserted else {

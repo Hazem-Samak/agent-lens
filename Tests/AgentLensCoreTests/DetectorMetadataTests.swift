@@ -356,12 +356,14 @@ private func expectUnknownKey(
             .npmUninstall, .npmUpdate,
             .homebrewFormulaUninstall, .homebrewFormulaUpdate,
             .homebrewCaskUninstall, .homebrewCaskUpdate,
+            .uvToolUninstall, .uvToolUpdate,
         ]
     )
     #expect(explicit.acceptedOperations == [
         .npmUninstall, .npmUpdate,
         .homebrewFormulaUninstall, .homebrewFormulaUpdate,
         .homebrewCaskUninstall, .homebrewCaskUpdate,
+        .uvToolUninstall, .uvToolUpdate,
     ])
 
     func decoded(_ extraFields: [String]) throws -> DetectorDefinition {
@@ -374,13 +376,32 @@ private func expectUnknownKey(
     #expect(try decoded([]).acceptedOperations.isEmpty)
     #expect(try decoded([#""acceptedOperations":[]"#]).acceptedOperations.isEmpty)
     #expect(
-        try decoded([#""acceptedOperations":["npmUpdate","npmUninstall","homebrewFormulaUpdate","homebrewFormulaUninstall","homebrewCaskUpdate","homebrewCaskUninstall"]"#]).acceptedOperations
+        try decoded([#""acceptedOperations":["npmUpdate","npmUninstall","homebrewFormulaUpdate","homebrewFormulaUninstall","homebrewCaskUpdate","homebrewCaskUninstall","uvToolUpdate","uvToolUninstall"]"#]).acceptedOperations
             == [
                 .npmUpdate, .npmUninstall,
                 .homebrewFormulaUpdate, .homebrewFormulaUninstall,
                 .homebrewCaskUpdate, .homebrewCaskUninstall,
+                .uvToolUpdate, .uvToolUninstall,
             ]
     )
+    // The two Python `uv tool` operations decode as distinct members. No `pip` mutation case
+    // exists, so a `pipUpdate` or `pipUninstall` declaration fails schema decoding below.
+    #expect(
+        try decoded([#""acceptedOperations":["uvToolUpdate","uvToolUninstall"]"#]).acceptedOperations
+            == [.uvToolUpdate, .uvToolUninstall]
+    )
+    #expect(decodeFailure([#""acceptedOperations":["pipUpdate"]"#])
+        == .invalidField(
+            field: "acceptedOperations[0]",
+            id: "tool",
+            reason: "must be one of npmUpdate, npmUninstall, homebrewFormulaUpdate, homebrewFormulaUninstall, homebrewCaskUpdate, homebrewCaskUninstall, uvToolUpdate, uvToolUninstall"
+        ))
+    #expect(decodeFailure([#""acceptedOperations":["pipUninstall"]"#])
+        == .invalidField(
+            field: "acceptedOperations[0]",
+            id: "tool",
+            reason: "must be one of npmUpdate, npmUninstall, homebrewFormulaUpdate, homebrewFormulaUninstall, homebrewCaskUpdate, homebrewCaskUninstall, uvToolUpdate, uvToolUninstall"
+        ))
 
     func decodeFailure(_ extraFields: [String]) -> DetectorRegistryError? {
         do {
@@ -397,7 +418,7 @@ private func expectUnknownKey(
         == .invalidField(
             field: "acceptedOperations[0]",
             id: "tool",
-            reason: "must be one of npmUpdate, npmUninstall, homebrewFormulaUpdate, homebrewFormulaUninstall, homebrewCaskUpdate, homebrewCaskUninstall"
+            reason: "must be one of npmUpdate, npmUninstall, homebrewFormulaUpdate, homebrewFormulaUninstall, homebrewCaskUpdate, homebrewCaskUninstall, uvToolUpdate, uvToolUninstall"
         ))
     // A combined Homebrew case would silently widen a formula grant to a cask; it is not a member
     // of the closed vocabulary.
@@ -405,7 +426,7 @@ private func expectUnknownKey(
         == .invalidField(
             field: "acceptedOperations[0]",
             id: "tool",
-            reason: "must be one of npmUpdate, npmUninstall, homebrewFormulaUpdate, homebrewFormulaUninstall, homebrewCaskUpdate, homebrewCaskUninstall"
+            reason: "must be one of npmUpdate, npmUninstall, homebrewFormulaUpdate, homebrewFormulaUninstall, homebrewCaskUpdate, homebrewCaskUninstall, uvToolUpdate, uvToolUninstall"
         ))
     #expect(decodeFailure([#""acceptedOperations":["homebrewFormulaUpdate","homebrewFormulaUpdate"]"#])
         == .invalidField(
