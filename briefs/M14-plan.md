@@ -423,7 +423,7 @@ F can begin after acceptance of D's operation interfaces. F's integrated gate al
 
 The owner separately authorized Update and Uninstall grants for uv-installed `aider` and `hermes` on 2026-12-02. Apply each grant in H only after that tool and action pass their own disposable acceptance scenario and the orchestrator accepts the evidence.
 
-[M14-D Core uv operations brief](M14-D-uv-operations.md) and [M14-E catalogue brief](M14-E-python-catalogue.md).
+[M14-D Core uv operations brief](M14-D-uv-operations.md), [M14-E catalogue brief](M14-E-python-catalogue.md) and [M14-G disposable acceptance brief](M14-G-python-acceptance.md).
 
 The reviewers worked independently, read-only, in separate [Tern](https://stencil.so/tern#script)
 terminals (Tern `0.9.39`, build `9ca0ebf`). Both explicitly approved the same final candidate:
