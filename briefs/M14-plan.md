@@ -415,16 +415,6 @@ Strict affirmative PyPI provenance stands; the endpoint is PyPI Simple Index JSO
 direct, and custom provenance do not reach PyPI or its cache. No Python catalogue or mutation
 change is included. Later phases and owner authorization boundaries remain unchanged.
 
-## 7. M14-D through H execution order
-
-The owner authorized work on the remaining milestone and one pull request. The orchestrator brings accepted changes into `milestone/m14-python` in D, E, F, G, H order. D and E can be developed in separate T3 worktrees from the accepted C base. Each worktree has one writer and its own build and fixture paths. Only the orchestrator writes to the milestone branch. The E worktree owns catalogue expectations in `DetectorRegistryTests.swift`; D owns its operation-vocabulary assertion. Verify E again on the integrated D base.
-
-F can begin after acceptance of D's operation interfaces. F's integrated gate also includes E. G's independent fixture preparation can proceed before its native gate, which requires E and F. H depends on G's accepted evidence and the owner's per-ID grant authorization. Each phase retains its scope audit, two independent read-only reviews, orchestrator verification, and individual commit boundary. The deadline does not waive any gate. The pull request targets `main`; merge and release remain separate owner decisions.
-
-The owner separately authorized Update and Uninstall grants for uv-installed `aider` and `hermes` on 2026-12-02. Apply each grant in H only after that tool and action pass their own disposable acceptance scenario and the orchestrator accepts the evidence.
-
-[M14-D Core uv operations brief](M14-D-uv-operations.md), [M14-E catalogue brief](M14-E-python-catalogue.md) and [M14-G disposable acceptance brief](M14-G-python-acceptance.md).
-
 The reviewers worked independently, read-only, in separate [Tern](https://stencil.so/tern#script)
 terminals (Tern `0.9.39`, build `9ca0ebf`). Both explicitly approved the same final candidate:
 
@@ -440,3 +430,18 @@ the ordered compatibility outcomes, interpreter cache identity, and the source o
 cache paths. Both rechecked those contracts before passing the final candidate. MiniMax's
 non-blocking verification suggestions covered local/offline copy, off-PATH and missing-banner
 cases, and separating the Core cache-clear proof from its app interaction check.
+
+## 7. M14-D through H execution order
+
+The owner authorized work on the remaining milestone and one pull request. The orchestrator brings accepted changes into `milestone/m14-python` in D, E, F, G, H order. D and E can be developed in separate T3 worktrees from the accepted C base. Each worktree has one writer and its own build and fixture paths. Only the orchestrator writes to the milestone branch. The E worktree owns catalogue expectations in `DetectorRegistryTests.swift`; D owns its operation-vocabulary assertion. Verify E again on the integrated D base.
+
+F can begin after acceptance of D's operation interfaces. F's integrated gate also includes E. G's independent fixture preparation can proceed before its native gate, which requires E and F. H depends on G's accepted evidence and the owner's per-ID grant authorization. Each phase retains its scope audit, two independent read-only reviews, orchestrator verification, and individual commit boundary. The deadline does not waive any gate. The pull request targets `main`; merge and release remain separate owner decisions.
+
+The owner separately authorized Update and Uninstall grants for uv-installed `aider` and `hermes` on 2026-12-02. Apply each grant in H only after that tool and action pass their own disposable acceptance scenario and the orchestrator accepts the evidence.
+
+[M14-D Core uv operations brief](M14-D-uv-operations.md), [M14-E catalogue brief](M14-E-python-catalogue.md), [M14-F app workflow brief](M14-F-uv-workflow.md) and [M14-G disposable acceptance brief](M14-G-python-acceptance.md).
+
+### D and E accepted on the milestone branch
+
+- **D** landed as `4787925968b7e7164393071be5052337885809b0`, matching the reviewed product candidate `033d250de7e0f62ca62ce4119ba98b7dbcf33afd`. Token Harbor GLM 5.3 Flash (OpenCode Max) and MiniMax M3.1 Flash (mcode High) passed the original candidate, the proof corrections and the final explicit-root delta. The orchestrator built all products and ran the full Swift suite, 855 Core and 165 AppSupport passing. An isolated real uv 0.13.10 run through the Core public API upgraded and uninstalled both disposable packages. Aider advanced from 0.85.0 to 0.86.2. Hermes advanced from 0.23.1 to 0.24.0, then uninstall removed all three shims. The native app gate remains in G.
+- **E** landed as `a9cff0e20ff6c444a78b9cf47dfb66d503fc35c9`, from the independently reviewed candidate `d9c0f4b395439460e63272591aecdc02ed67e631`. Both named reviewers passed. The orchestrator built all products and ran 120 selected tests on E, then built the exact combined D/E source, test and matrix tree and passed 163 selected tests. The integrated branch's product and matrix files matched that tested tree byte for byte.
