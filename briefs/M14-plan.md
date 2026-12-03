@@ -449,3 +449,16 @@ The owner separately authorized Update and Uninstall grants for uv-installed `ai
 ### F accepted on the milestone branch
 
 F landed as `b8e2dc34258e46b97d6c973fb899e72d6052dc93`. Both named reviewers passed the implementation at `a351ff1e67d497f908d292c2f6c7641672dd741e` and the corrections at `eca9b29a7ae7f588e60485a056b7d97b71a12914`. Reproducing the three regression tests on the original commit yielded seven failed assertions. The corrected app requires current matching evidence before arming uv actions, clears stale management facts when a launched operation has no fresh snapshot, and serializes the Settings clear with project eviction. Preparation requires the whole freshly scanned definition to match, so even catalogue copy changes require a fresh preview. The orchestrator built all products, passed 862 Core and 184 AppSupport tests and both import guards, and verified the integrated product and test files matched the tested candidate. Bundled grants remain at the E baseline.
+
+### G accepted on the milestone branch
+
+G landed as `c6f90dbfe4f20444720de6286ced83c3e1e06109`. Both named
+reviewers passed the corrections at `07089d8a62c4df25d2d05b459e5e0820bd069e8d`.
+The orchestrator corrected and verified the native mailbox argument
+limit on exact fixture code `75d49040c7b37a7fbf39423fded10ec8a1aa5951`.
+Independent real-uv replay passed 124 fixture and 95 host checks. Native
+Accessibility independently confirmed Update and Uninstall for both
+Aider and Hermes, each with exit 0 and no mutation on Cancel. Packaging
+passed 10 tests with the pre-H grants. The [G walkthrough](../walkthroughs/M14-python-acceptance.md)
+records the per-action evidence. [H closeout](M14-H-python-closeout.md)
+owns the authorized production grants and CI work.
