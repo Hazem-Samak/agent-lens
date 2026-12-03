@@ -750,8 +750,6 @@ jobs:
     env:
       # Invocation/job-local only. No sudo and no global `xcode-select` switch.
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
-      RECEIPTS: ${{ runner.temp }}/m14-receipts
-      M14_SCRATCH: ${{ runner.temp }}/m14-scratch
     steps:
       - name: Check out the exact commit
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -762,7 +760,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          RECEIPTS="$RUNNER_TEMP/m14-receipts"
+          M14_SCRATCH="$RUNNER_TEMP/m14-scratch"
           mkdir -p "$RECEIPTS"
+          printf 'RECEIPTS=%s\nM14_SCRATCH=%s\n' "$RECEIPTS" "$M14_SCRATCH" >> "$GITHUB_ENV"
           cat > "$RUNNER_TEMP/record_gate.sh" <<'RECORDER'
           #!/bin/bash
           # Generated per run into runner temp; not a permanent repository script.
@@ -1823,10 +1824,13 @@ jobs:
       - name: Verify M14 headless evidence (fail closed, always runs)
         if: always()
         shell: bash
+        env:
+          RECEIPTS: ${{ runner.temp }}/m14-receipts
         run: |
           # Verification must write its exit receipt even when it fails.
           set +e
           set -uo pipefail
+          mkdir -p "$RECEIPTS"
           started="$(date +%s)"
           values=("$RECEIPTS" "${M14_ROOT:--}" "${M14_PRODUCTS:--}" "${M14_ARTIFACT:--}"
                   "${M14_BASE_PYTHON:--}" "${M14_REGISTRY:--}" "${M14_HOST_BIN:--}")
