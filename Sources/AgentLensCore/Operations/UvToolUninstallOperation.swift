@@ -631,11 +631,18 @@ public enum UvToolUninstallOperation {
 
         var remainingShims: [String] = []
         var replacedShims: [String] = []
+        // An incoherent selection is a contradictory observation, not an absence. It is reported
+        // separately from a genuinely missing installation and always wins over a clean removal.
+        let inconsistentSelection: Bool = {
+            if case .inconsistent = after.selection { return true }
+            return false
+        }()
         var observationFailed = toolDirNode == .failed
             || binDirNode == .failed
             || environmentNode == .failed
             || toolDirNode == .replaced
             || binDirNode == .replaced
+            || inconsistentSelection
         if binDirNode == .same {
             for shim in evidence.managedShims {
                 switch observeShim(
@@ -662,6 +669,9 @@ public enum UvToolUninstallOperation {
                 now: { Date() }
             )
             ownership = observed.outcome
+        } else if inconsistentSelection {
+            // Preserve the contradiction instead of collapsing it into "not installed".
+            ownership = .unknown(.inconsistentSelection)
         } else {
             ownership = .unknown(.notInstalled)
         }
@@ -736,6 +746,29 @@ public enum UvToolUninstallOperation {
         }
     }
 
+    private static func reconciliationFacts(_ delta: UvToolUninstallDelta) -> String {
+        let environment: String
+        if delta.environmentReplaced {
+            environment = "A different directory now occupies the recorded environment path."
+        } else if delta.environmentAbsent {
+            environment = "The recorded environment is gone."
+        } else {
+            environment = "The recorded environment is still present."
+        }
+
+        var facts = [environment]
+        if !delta.replacedShims.isEmpty {
+            facts.append("Replaced shims: \(delta.replacedShims.joined(separator: ", ")).")
+        }
+        if !delta.remainingShims.isEmpty {
+            facts.append("Shims still pointing to the recorded installation: \(delta.remainingShims.joined(separator: ", ")).")
+        }
+        if delta.replacedShims.isEmpty && delta.remainingShims.isEmpty {
+            facts.append("All recorded shims are gone.")
+        }
+        return facts.joined(separator: " ")
+    }
+
     private static func message(
         for state: OperationState,
         interrupted: Bool,
@@ -754,16 +787,17 @@ public enum UvToolUninstallOperation {
             if interrupted {
                 return "The uv process was interrupted and removal could not be confirmed from fresh facts."
             }
-            switch delta?.removalState {
-            case .partial:
-                return "uv exited, but part of the environment or its managed shims remains."
-            case .replaced:
-                return "uv exited, but a recorded path now names a different entry; Agent Lens removed nothing and reports it."
+            guard let delta else {
+                return "The uv process completed, but removal could not be proven from fresh facts."
+            }
+            switch delta.removalState {
+            case .partial, .replaced:
+                return reconciliationFacts(delta)
             case .unresolved:
                 return "uv exited, but the post-state could not be observed completely."
             case .uninstalledWithRemainingExecutable:
                 return "uv exited, but the environment and shims could not be proven absent."
-            case .uninstalled, .none:
+            case .uninstalled:
                 return "The uv process completed, but removal could not be proven from fresh facts."
             }
         }

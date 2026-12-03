@@ -416,15 +416,22 @@ enum PythonProofSupport {
     }
 
     /// Display-safe receipt constraint text. Specifier syntax is not evaluated in B; only a
-    /// conservative character set is shown, and names are validated separately.
+    /// conservative character set is shown, and names are validated separately. Outer whitespace
+    /// is trimmed and tabs are displayed as spaces, so an
+    /// allowed bound such as `(>= 0.80, < 0.87)` is displayed as written instead of being redacted
+    /// to the bare name. Any other byte (a newline, control character, path separator or URL
+    /// punctuation) still falls back to the validated name, so no unsanitized text is disclosed.
     static func safeConstraint(_ name: String, _ specifier: String?) -> String {
-        guard let specifier,
-              specifier.range(
-                of: #"^[A-Za-z0-9.*+!=<>,~_-]+$"#,
+        guard let specifier else { return name }
+        let trimmed = specifier.replacingOccurrences(of: "\t", with: " ")
+            .trimmingCharacters(in: CharacterSet(charactersIn: " "))
+        guard !trimmed.isEmpty,
+              trimmed.range(
+                of: #"\A[A-Za-z0-9.*+!=<>,~_() -]+\z"#,
                 options: .regularExpression
               ) != nil
         else { return name }
-        return name + specifier
+        return name + trimmed
     }
 
     static func isPythonInterpreterName(_ name: String) -> Bool {

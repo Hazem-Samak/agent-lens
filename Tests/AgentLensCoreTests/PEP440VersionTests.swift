@@ -184,3 +184,79 @@ private func expectOrder(_ older: String, _ newer: String) {
     #expect((try? PEP440SpecifierSet(">=1.0")) != nil)
     #expect((try? PEP440SpecifierSet("===anything-goes")) != nil)
 }
+
+@Test func pep440ExactPinClassificationUsesParsedClauses() throws {
+    // Any parsed exact (`==V`) or arbitrary-equality (`===V`) clause is a pin, however the
+    // spelling is parenthesized, spaced or compounded. `==V.*` stays a non-exact wildcard bound.
+    for text in [
+        "==1.0", "===1.0", " == 1.0 ", "(==1.0)", "( === ABC-1 )",
+        "(>=0.80,==0.86.2)", ">=0.80,===0.86.2", "== 0.86.2",
+    ] {
+        #expect(try PEP440SpecifierSet(text).containsExactPin, "\(text) must be an exact pin")
+    }
+    for text in [
+        "==1.0.*", "(==1.0.*)", ">=1.0", "(>=0.80,<0.87)", "!=1.0", "~=1.4",
+    ] {
+        #expect(try PEP440SpecifierSet(text).containsExactPin == false, "\(text) must not be an exact pin")
+    }
+}
+
+@Test func pep440ExclusiveComparisonMatchesPyPAPackaging() throws {
+    // >0.86.2rc1 admits 0.86.2's final, post and local releases; >0.86.2 excludes its post and
+    // local family. The bound is the next comparable point after the specifier, not a plain
+    // ordering test.
+    let releaseCandidate = try PEP440SpecifierSet(">0.86.2rc1")
+    #expect(releaseCandidate.contains(v("0.86.2")))
+    #expect(releaseCandidate.contains(v("0.86.2rc2")))
+    #expect(releaseCandidate.contains(v("0.86.2.post1")))
+    #expect(releaseCandidate.contains(v("0.86.2+local")))
+    #expect(!releaseCandidate.contains(v("0.86.2rc1")))
+    #expect(!releaseCandidate.contains(v("0.86.2rc1.post1")))
+    #expect(!releaseCandidate.contains(v("0.86.2rc1+local")))
+    #expect(!releaseCandidate.contains(v("0.86.2.dev1")))
+    #expect(!releaseCandidate.contains(v("0.86.1")))
+
+    let finalCandidate = try PEP440SpecifierSet(">0.86.2")
+    #expect(finalCandidate.contains(v("0.86.3")))
+    #expect(finalCandidate.contains(v("0.86.3.dev0")))
+    #expect(!finalCandidate.contains(v("0.86.2")))
+    #expect(!finalCandidate.contains(v("0.86.2.post1")))
+    #expect(!finalCandidate.contains(v("0.86.2+local")))
+    #expect(!finalCandidate.contains(v("0.86.2.dev1")))
+    #expect(!finalCandidate.contains(v("0.86.2rc1")))
+
+    // Adjacent dev, pre, post and local boundaries.
+    #expect(!(try PEP440SpecifierSet(">1.0.dev1").contains(v("1.0.dev1"))))
+    #expect(try PEP440SpecifierSet(">1.0.dev1").contains(v("1.0.dev2")))
+    #expect(try PEP440SpecifierSet(">1.0.dev9").contains(v("1.0.dev10")))
+    #expect(try PEP440SpecifierSet(">1.0.dev1").contains(v("1.0a1")))
+    #expect(!(try PEP440SpecifierSet(">1.0").contains(v("1.0a2"))))
+    #expect(try PEP440SpecifierSet(">1.0").contains(v("1.0.1.dev0")))
+    #expect(!(try PEP440SpecifierSet(">1.0.post1").contains(v("1.0.post1"))))
+    #expect(!(try PEP440SpecifierSet(">1.0.post1").contains(v("1.0.post1.dev1"))))
+    #expect(try PEP440SpecifierSet(">1.0.post1").contains(v("1.0.post2")))
+    #expect(try PEP440SpecifierSet(">1.0.post1").contains(v("1.0.post2.dev0")))
+
+    // `<V` excludes every dev/pre/post/local release of V when V is not a pre-release, and uses V
+    // itself when it is.
+    let belowFinal = try PEP440SpecifierSet("<0.86.2")
+    #expect(belowFinal.contains(v("0.86.1")))
+    #expect(!belowFinal.contains(v("0.86.2")))
+    #expect(!belowFinal.contains(v("0.86.2.dev1")))
+    #expect(!belowFinal.contains(v("0.86.2rc1")))
+    #expect(!belowFinal.contains(v("0.86.2.post1")))
+    #expect(!belowFinal.contains(v("0.86.2+local")))
+
+    let belowPre = try PEP440SpecifierSet("<0.86.2rc1")
+    #expect(belowPre.contains(v("0.86.2.dev1")))
+    #expect(belowPre.contains(v("0.86.2a1")))
+    #expect(belowPre.contains(v("0.86.2rc1.dev1")))
+    #expect(!belowPre.contains(v("0.86.2rc1")))
+    #expect(!belowPre.contains(v("0.86.2")))
+
+    let belowPost = try PEP440SpecifierSet("<0.86.2.post1")
+    #expect(!belowPost.contains(v("0.86.2.post1.dev0")))
+    #expect(!belowPost.contains(v("0.86.2.post1.dev1")))
+    #expect(!belowPost.contains(v("0.86.2.post1")))
+    #expect(!belowPost.contains(v("0.86.2.post2")))
+}

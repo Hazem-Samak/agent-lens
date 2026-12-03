@@ -40,8 +40,8 @@ struct FileIdentity: Equatable, Sendable {
 /// A live directory identity. Timestamps are deliberately omitted: a busy package prefix or
 /// Cellar can change while the proof is still valid; replacement is caught by device/inode.
 ///
-/// `physicalPath` is the POSIX `realpath(3)` spelling captured at observation and is used ONLY for
-/// descriptor-relative opening. `canonicalPath` keeps its existing consumers: containment checks,
+/// `physicalPath` is the POSIX `realpath(3)` spelling captured at observation for descriptor-relative opens
+/// and exact receipt paths rooted at that same verified directory. `canonicalPath` keeps its existing consumers: containment checks,
 /// presentation (selected entry / canonical target / manager root) and cache keys. The two
 /// spellings differ under ordinary temp aliases (`/var/...` vs `/private/var/...`), so they are
 /// never mixed: comparing physical components against canonical ones is a bug, not a check.

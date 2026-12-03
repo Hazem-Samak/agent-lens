@@ -241,6 +241,50 @@ public struct PEP440Version: Hashable, Comparable, Sendable, CustomStringConvert
         )
     }
 
+    /// `V` with its dev component replaced and every local label dropped. PyPA packaging derives
+    /// its exclusive `>V.devN` and `<V` bounds from this shape.
+    func withDev(_ number: String) -> PEP440Version {
+        PEP440Version(
+            normalizedEpoch: epoch,
+            release: release,
+            pre: pre,
+            post: post,
+            dev: number,
+            local: nil,
+            originalText: originalText
+        )
+    }
+
+    /// `V` with its post component replaced, an explicit dev component and no local label. PyPA
+    /// packaging derives its exclusive `>V.postN` bound from this shape.
+    func withPost(_ number: String, dev: String?) -> PEP440Version {
+        PEP440Version(
+            normalizedEpoch: epoch,
+            release: release,
+            pre: pre,
+            post: number,
+            dev: dev,
+            local: nil,
+            originalText: originalText
+        )
+    }
+
+    /// The next value of an arbitrary-size decimal component (`9` → `10`, `999` → `1000`), used by
+    /// the exclusive upper bounds above. Never fixed-width, so no overflow is possible.
+    static func incremented(_ digits: String) -> String {
+        var bytes = Array(digits.utf8)
+        var index = bytes.count - 1
+        while index >= 0 {
+            if bytes[index] < 0x39 {
+                bytes[index] += 1
+                return String(decoding: bytes, as: UTF8.self)
+            }
+            bytes[index] = 0x30
+            index -= 1
+        }
+        return "1" + String(decoding: bytes, as: UTF8.self)
+    }
+
     private init(
         normalizedEpoch: String,
         release: [String],
@@ -518,20 +562,34 @@ public struct PEP440SpecifierSet: Equatable, Sendable, CustomStringConvertible {
                 return PEP440Version.compare(candidate.withoutLocal, base) != .older
             case .less:
                 guard let base = version else { return false }
-                guard PEP440Version.compare(candidate, base) == .older else { return false }
-                if !base.isPrerelease, candidate.isPrerelease,
-                   candidate.baseVersion == base.baseVersion {
-                    return false
-                }
-                return true
+                // PyPA packaging: `<V` is `<V` when V is a pre-release, and `<V.dev0` otherwise, so
+                // no dev, pre, post or local release of V itself can satisfy `<V`.
+                let bound = base.isPrerelease ? base : base.withDev("0")
+                return PEP440Version.compare(candidate, bound) == .older
             case .greater:
                 guard let base = version else { return false }
-                guard PEP440Version.compare(candidate, base) == .newer else { return false }
-                if !base.isPostrelease, candidate.isPostrelease,
-                   candidate.baseVersion == base.baseVersion {
-                    return false
+                // PyPA packaging: the exclusive lower bound is the next comparable point after V.
+                // `>V.devN` starts at `V.dev(N+1)`; `>V.postN` starts at `V.post(N+1).dev0`; for a
+                // final or pre-release V every post-release of V and V's own local labels stay
+                // excluded. `>0.86.2rc1` therefore still accepts `0.86.2.post1`, while `>0.86.2`
+                // rejects `0.86.2.post1`.
+                if let dev = base.dev {
+                    return PEP440Version.compare(
+                        candidate, base.withDev(PEP440Version.incremented(dev))
+                    ) != .older
                 }
-                if candidate.hasLocal, candidate.baseVersion == base.baseVersion {
+                if let post = base.post {
+                    return PEP440Version.compare(
+                        candidate,
+                        base.withPost(PEP440Version.incremented(post), dev: "0")
+                    ) != .older
+                }
+                guard PEP440Version.compare(candidate, base) == .newer else { return false }
+                // Same epoch, release family and pre-release label as V, and either no dev release
+                // or a post-release: the post-release/local family of V itself.
+                if candidate.baseVersion == base.baseVersion,
+                   candidate.pre == base.pre,
+                   candidate.dev == nil || candidate.post != nil {
                     return false
                 }
                 return true
@@ -601,6 +659,19 @@ public struct PEP440SpecifierSet: Equatable, Sendable, CustomStringConvertible {
 
     public func contains(_ version: PEP440Version) -> Bool {
         clauses.allSatisfy { $0.contains(version) }
+    }
+
+    /// True when any parsed clause pins one exact version: `==V` without a wildcard, or `===V`.
+    /// Policy callers test this parsed form rather than raw text, so a parenthesized or spaced
+    /// spelling cannot hide a pin. `==V.*` matches a release prefix and is deliberately not a pin.
+    var containsExactPin: Bool {
+        clauses.contains { clause in
+            switch clause.op {
+            case .arbitraryEqual: return true
+            case .equal: return clause.wildcardBase == nil
+            default: return false
+            }
+        }
     }
 
     private static func parenthesesBalanced(_ text: String) -> Bool {

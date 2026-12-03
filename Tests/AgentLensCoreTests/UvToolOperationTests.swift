@@ -66,6 +66,22 @@ private func uvOpReplaceLink(at link: URL, destination: String) throws {
     try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: destination)
 }
 
+/// The same diagnostic with an incoherent selection: the rescan saw contradicting candidates
+/// rather than a missing installation.
+private func uvOpIncoherentDiagnostic(_ diagnostic: ToolPathDiagnostic) -> ToolPathDiagnostic {
+    ToolPathDiagnostic(
+        detectedTool: diagnostic.detectedTool,
+        pathCandidates: diagnostic.pathCandidates,
+        firstLiveCandidate: diagnostic.firstLiveCandidate,
+        targetGroups: diagnostic.targetGroups,
+        repeatedPathSlotCount: diagnostic.repeatedPathSlotCount,
+        sameTargetAliasCount: diagnostic.sameTargetAliasCount,
+        selection: .inconsistent("two candidates disagree"),
+        shadowedInstallationCount: diagnostic.shadowedInstallationCount,
+        installationVersions: diagnostic.installationVersions
+    )
+}
+
 // MARK: - Mutable manager state
 
 /// The scripted read-only answers. A test changes these where a real registry or manager would
@@ -674,10 +690,16 @@ private func uvOpEmptyDirectory(_ url: URL) throws -> Bool {
 }
 
 @Test func uvUpdateRefusesExactPinsAndUnprovenRequirementShapes() async throws {
-    // `==` without a wildcard and `===` are exact pins: Agent Lens never widens them.
-    for specifier in ["==0.86.2", "===0.86.2", ">=0.80,==0.86.2"] {
+    // `==` without a wildcard and `===` are exact pins, including a parenthesized or spaced
+    // spelling and a compound clause: Agent Lens never widens them, and the classification runs
+    // before any PyPI lookup.
+    for specifier in [
+        "==0.86.2", "===0.86.2", ">=0.80,==0.86.2",
+        "== 0.86.2", "(==0.86.2)", "( === 0.86.2 )", "(>=0.80,==0.86.2)",
+    ] {
         let fixture = try UvOpFixture(
-            "pin-\(specifier)", primarySpecifier: specifier
+            "pin-\(specifier.replacingOccurrences(of: " ", with: "_"))",
+            primarySpecifier: specifier
         )
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let base = try uvOpOperationBase(fixture)
@@ -695,7 +717,7 @@ private func uvOpEmptyDirectory(_ url: URL) throws -> Bool {
             Issue.record("\(specifier) must refuse update preparation")
             continue
         }
-        #expect(reason == .pinnedRequirement)
+        #expect(reason == .pinnedRequirement, "\(specifier) must be pinned")
         #expect(queryRunner.registryRequests == 0)
         #expect(try uvOpEmptyDirectory(base))
     }
@@ -780,6 +802,50 @@ private func uvOpEmptyDirectory(_ url: URL) throws -> Bool {
         return
     }
     #expect(boundedReason == .notUpdateAvailable)
+}
+
+@Test func uvUpdateKeepsParenthesizedWildcardAndSpacedBoundsAndDisplaysThemSafely() async throws {
+    // A parenthesized wildcard is still a standardized non-exact bound.
+    let wildcard = try UvOpFixture("parenthesized-wildcard", primarySpecifier: "(==0.86.*)")
+    defer { try? FileManager.default.removeItem(at: wildcard.root) }
+    wildcard.state.releases = [("0.86.2", ">=3.10"), ("0.86.9", ">=3.10"), ("0.87.0", ">=3.10")]
+    let wildcardResult = await UvToolUpdateOperation.prepare(
+        definition: try wildcard.definition(acceptedOperations: [.uvToolUpdate]),
+        diagnostic: wildcard.diagnostic(),
+        environment: wildcard.environment,
+        currentDirectory: wildcard.root.path,
+        runner: wildcard.queryRunner(),
+        gate: OperationExecutionGate(),
+        operationRootBaseURL: try uvOpOperationBase(wildcard)
+    )
+    guard case .ready(let wildcardPreparation) = wildcardResult else {
+        Issue.record("a parenthesized wildcard bound must be supported")
+        return
+    }
+    #expect(wildcardPreparation.preview.targetVersion == "0.86.9")
+    #expect(UvToolUpdateOperation.cancel(wildcardPreparation))
+
+    // An accepted non-exact bound with accepted whitespace is shown safely and applied.
+    let spaced = try UvOpFixture("spaced-bound", primarySpecifier: "(>= 0.80, < 0.88)")
+    defer { try? FileManager.default.removeItem(at: spaced.root) }
+    let queryRunner = spaced.queryRunner()
+    let spacedResult = await UvToolUpdateOperation.prepare(
+        definition: try spaced.definition(acceptedOperations: [.uvToolUpdate]),
+        diagnostic: spaced.diagnostic(),
+        environment: spaced.environment,
+        currentDirectory: spaced.root.path,
+        runner: queryRunner,
+        gate: OperationExecutionGate(),
+        operationRootBaseURL: try uvOpOperationBase(spaced)
+    )
+    guard case .ready(let spacedPreparation) = spacedResult else {
+        Issue.record("a spaced non-exact bound must be supported")
+        return
+    }
+    #expect(spacedPreparation.preview.targetVersion == "0.87")
+    #expect(spacedPreparation.preview.receiptConstraints == ["aider-chat(>= 0.80, < 0.88)"])
+    #expect(queryRunner.registryRequests == 1)
+    #expect(UvToolUpdateOperation.cancel(spacedPreparation))
 }
 
 @Test func uvUpdateRequiresAStrictlyNewerStableCompatibleCandidate() async throws {
@@ -1669,6 +1735,138 @@ private func runUpdate(
     #expect(UvToolUninstallOperation.cancel(pinnedPreparation))
 }
 
+@Test func uvPrepareRequiresExactLexicalShimPathsForEveryShim() async throws {
+    func rewriteReceipt(_ fixture: UvOpFixture, replacing from: String, with to: String) throws {
+        let url = fixture.envRoot.appendingPathComponent("uv-receipt.toml")
+        let text = try String(contentsOf: url, encoding: .utf8)
+        #expect(text.contains(from))
+        try uvOpWrite(url, text.replacingOccurrences(of: from, with: to))
+    }
+
+    // The diagnostic's selected entry must be the exact lexical direct child of the proved shim
+    // root. A spelling that only standardizes to the same node is not the receipt's child.
+    let selected = try UvOpFixture("exact-selected")
+    defer { try? FileManager.default.removeItem(at: selected.root) }
+    for entry in [selected.binDir.path + "/./aider", selected.binDir.path + "//aider"] {
+        let queryRunner = selected.queryRunner()
+        let update = await UvToolUpdateOperation.prepare(
+            definition: try selected.definition(acceptedOperations: [.uvToolUpdate]),
+            diagnostic: selected.diagnostic(entryPath: entry),
+            environment: selected.environment,
+            currentDirectory: selected.root.path,
+            runner: queryRunner,
+            gate: OperationExecutionGate(),
+            operationRootBaseURL: try uvOpOperationBase(selected)
+        )
+        #expect(update.unavailableReasonForTest == .managedShimUnproven, "\(entry)")
+        #expect(queryRunner.registryRequests == 0)
+        let uninstall = await UvToolUninstallOperation.prepare(
+            definition: try selected.definition(acceptedOperations: [.uvToolUninstall]),
+            diagnostic: selected.diagnostic(entryPath: entry),
+            environment: selected.environment,
+            currentDirectory: selected.root.path,
+            runner: selected.queryRunner(),
+            gate: OperationExecutionGate(),
+            operationRootBaseURL: try uvOpOperationBase(selected)
+        )
+        #expect(uninstall.unavailableReasonForTest == .managedShimUnproven, "\(entry)")
+    }
+
+    // A secondary receipt shim spelled with `/./` is refused on both operations.
+    let secondary = try UvOpFixture("exact-secondary")
+    defer { try? FileManager.default.removeItem(at: secondary.root) }
+    try rewriteReceipt(
+        secondary,
+        replacing: secondary.binDir.path + "/aider-helper",
+        with: secondary.binDir.path + "/./aider-helper"
+    )
+    let secondaryQuery = secondary.queryRunner()
+    let secondaryUpdate = await UvToolUpdateOperation.prepare(
+        definition: try secondary.definition(acceptedOperations: [.uvToolUpdate]),
+        diagnostic: secondary.diagnostic(),
+        environment: secondary.environment,
+        currentDirectory: secondary.root.path,
+        runner: secondaryQuery,
+        gate: OperationExecutionGate(),
+        operationRootBaseURL: try uvOpOperationBase(secondary)
+    )
+    #expect(secondaryUpdate.unavailableReasonForTest == .managedShimUnproven)
+    #expect(secondaryQuery.registryRequests == 0)
+    let secondaryUninstall = await UvToolUninstallOperation.prepare(
+        definition: try secondary.definition(acceptedOperations: [.uvToolUninstall]),
+        diagnostic: secondary.diagnostic(),
+        environment: secondary.environment,
+        currentDirectory: secondary.root.path,
+        runner: secondary.queryRunner(),
+        gate: OperationExecutionGate(),
+        operationRootBaseURL: try uvOpOperationBase(secondary)
+    )
+    #expect(secondaryUninstall.unavailableReasonForTest == .managedShimUnproven)
+
+    // The selected receipt entry is bound the same exact way, so `..` is refused as well.
+    let receiptSelected = try UvOpFixture("exact-receipt-selected")
+    defer { try? FileManager.default.removeItem(at: receiptSelected.root) }
+    try rewriteReceipt(
+        receiptSelected,
+        replacing: receiptSelected.binDir.path + "/aider\"",
+        with: receiptSelected.binDir.path + "/../bin/aider\""
+    )
+    let receiptQuery = receiptSelected.queryRunner()
+    let receiptUpdate = await UvToolUpdateOperation.prepare(
+        definition: try receiptSelected.definition(acceptedOperations: [.uvToolUpdate]),
+        diagnostic: receiptSelected.diagnostic(),
+        environment: receiptSelected.environment,
+        currentDirectory: receiptSelected.root.path,
+        runner: receiptQuery,
+        gate: OperationExecutionGate(),
+        operationRootBaseURL: try uvOpOperationBase(receiptSelected)
+    )
+    #expect(receiptUpdate.unavailableReasonForTest == .managedShimUnproven)
+    #expect(receiptQuery.registryRequests == 0)
+    let receiptUninstall = await UvToolUninstallOperation.prepare(
+        definition: try receiptSelected.definition(acceptedOperations: [.uvToolUninstall]),
+        diagnostic: receiptSelected.diagnostic(),
+        environment: receiptSelected.environment,
+        currentDirectory: receiptSelected.root.path,
+        runner: receiptSelected.queryRunner(),
+        gate: OperationExecutionGate(),
+        operationRootBaseURL: try uvOpOperationBase(receiptSelected)
+    )
+    #expect(receiptUninstall.unavailableReasonForTest == .managedShimUnproven)
+}
+
+@Test func uvPrepareRefusesAMalformedReceiptBeforeAnyRegistryRead() async throws {
+    let fixture = try UvOpFixture("malformed-receipt")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    // A truncated array is not a proof input; both operations refuse before any network read.
+    try uvOpWrite(
+        fixture.envRoot.appendingPathComponent("uv-receipt.toml"),
+        "[tool]\nrequirements = [{ name = \"aider-chat\" }\n"
+    )
+    let queryRunner = fixture.queryRunner()
+    let update = await UvToolUpdateOperation.prepare(
+        definition: try fixture.definition(acceptedOperations: [.uvToolUpdate]),
+        diagnostic: fixture.diagnostic(),
+        environment: fixture.environment,
+        currentDirectory: fixture.root.path,
+        runner: queryRunner,
+        gate: OperationExecutionGate(),
+        operationRootBaseURL: try uvOpOperationBase(fixture)
+    )
+    #expect(update.unavailableReasonForTest == .identityUnverified)
+    #expect(queryRunner.registryRequests == 0)
+    let uninstall = await UvToolUninstallOperation.prepare(
+        definition: try fixture.definition(acceptedOperations: [.uvToolUninstall]),
+        diagnostic: fixture.diagnostic(),
+        environment: fixture.environment,
+        currentDirectory: fixture.root.path,
+        runner: fixture.queryRunner(),
+        gate: OperationExecutionGate(),
+        operationRootBaseURL: try uvOpOperationBase(fixture)
+    )
+    #expect(uninstall.unavailableReasonForTest == .identityUnverified)
+}
+
 @Test func uvUninstallLaunchesOfflineAndClassifiesThePostState() async throws {
     let fixture = try UvOpFixture("uninstall-execute")
     defer { try? FileManager.default.removeItem(at: fixture.root) }
@@ -1791,6 +1989,8 @@ private func runUpdate(
     #expect(partialOutcome.state == .uncertain)
     #expect(partialOutcome.reconciliation?.remainingShims == ["aider-helper"])
     #expect(partialOutcome.reconciliation?.removedCleanly == false)
+    #expect(partialOutcome.message
+        == "The recorded environment is gone. Shims still pointing to the recorded installation: aider-helper.")
 
     // A shim replaced by another manager is disclosed and never removed.
     let replaced = try UvOpFixture("uninstall-replaced")
@@ -1826,6 +2026,8 @@ private func runUpdate(
     #expect(replacementOutcome.state == .uncertain)
     #expect(replacementOutcome.reconciliation?.replacedShims == ["aider"])
     #expect(replacementOutcome.reconciliation?.removalState == .replaced(remainingShims: ["aider"]))
+    #expect(replacementOutcome.message
+        == "The recorded environment is gone. Replaced shims: aider.")
     // The replacement entry itself is untouched.
     #expect(FileManager.default.fileExists(atPath: replacement.path))
 
@@ -1857,6 +2059,8 @@ private func runUpdate(
     #expect(presentOutcome.state == .uncertain)
     #expect(presentOutcome.reconciliation?.removalState
         == .partial(remainingShims: ["aider", "aider-helper"], environmentRemains: true))
+    #expect(presentOutcome.message
+        == "The recorded environment is still present. Shims still pointing to the recorded installation: aider, aider-helper.")
 
     // A vanished bin root cannot be observed, so nothing is called removed.
     let unobservable = try UvOpFixture("uninstall-unobservable")
@@ -1887,6 +2091,129 @@ private func runUpdate(
     )
     #expect(unobservableOutcome.state == .uncertain)
     #expect(unobservableOutcome.reconciliation?.removalState == .unresolved)
+}
+
+@Test func uvUninstallReconcileKeepsInconsistentSelectionUnresolvedAndAbsenceClean() async throws {
+    // An incoherent rescan is a contradiction, never an absence: it stays unresolved with the
+    // .inconsistentSelection reason even when the environment and every shim are gone.
+    let inconsistent = try UvOpFixture("uninstall-inconsistent")
+    defer { try? FileManager.default.removeItem(at: inconsistent.root) }
+    let inconsistentPrepare = await UvToolUninstallOperation.prepare(
+        definition: try inconsistent.definition(acceptedOperations: [.uvToolUninstall]),
+        diagnostic: inconsistent.diagnostic(),
+        environment: inconsistent.environment,
+        currentDirectory: inconsistent.root.path,
+        runner: inconsistent.queryRunner(),
+        gate: OperationExecutionGate(),
+        operationRootBaseURL: try uvOpOperationBase(inconsistent)
+    )
+    guard case .ready(let inconsistentPreparation) = inconsistentPrepare else {
+        Issue.record("the fixture must prepare")
+        return
+    }
+    let incoherent = uvOpIncoherentDiagnostic(inconsistent.diagnostic())
+    let inconsistentOutcome = await UvToolUninstallOperation.execute(
+        confirmed: inconsistentPreparation,
+        environment: inconsistent.environment,
+        scan: { _, _, _ in inconsistent.diagnostic() },
+        reconcileAfterLaunch: { _ in (incoherent, inconsistent.environment) },
+        updateRunner: inconsistent.queryRunner(),
+        operationRunner: UvOpMutationRunner(onLaunch: { inconsistent.applyUninstall() }),
+        gate: OperationExecutionGate()
+    )
+    #expect(inconsistentOutcome.state == .uncertain)
+    let inconsistentDelta = try #require(inconsistentOutcome.reconciliation)
+    #expect(inconsistentDelta.environmentAbsent)
+    #expect(inconsistentDelta.remainingShims.isEmpty)
+    #expect(inconsistentDelta.replacedShims.isEmpty)
+    #expect(inconsistentDelta.rootsUnchanged)
+    #expect(inconsistentDelta.observationFailed)
+    #expect(inconsistentDelta.removalState == .unresolved)
+    #expect(!inconsistentDelta.removedCleanly)
+    #expect(inconsistentDelta.ownership?.unknownReasonForTest == .inconsistentSelection)
+    #expect(inconsistentOutcome.message
+        == "uv exited, but the post-state could not be observed completely.")
+
+    // A genuinely absent installation stays a clean, .notInstalled success.
+    let absent = try UvOpFixture("uninstall-absent")
+    defer { try? FileManager.default.removeItem(at: absent.root) }
+    let absentPrepare = await UvToolUninstallOperation.prepare(
+        definition: try absent.definition(acceptedOperations: [.uvToolUninstall]),
+        diagnostic: absent.diagnostic(),
+        environment: absent.environment,
+        currentDirectory: absent.root.path,
+        runner: absent.queryRunner(),
+        gate: OperationExecutionGate(),
+        operationRootBaseURL: try uvOpOperationBase(absent)
+    )
+    guard case .ready(let absentPreparation) = absentPrepare else {
+        Issue.record("the fixture must prepare")
+        return
+    }
+    let absentOutcome = await UvToolUninstallOperation.execute(
+        confirmed: absentPreparation,
+        environment: absent.environment,
+        scan: { _, _, _ in absent.diagnostic() },
+        reconcileAfterLaunch: { _ in (absent.notInstalledDiagnostic(), absent.environment) },
+        updateRunner: absent.queryRunner(),
+        operationRunner: UvOpMutationRunner(onLaunch: { absent.applyUninstall() }),
+        gate: OperationExecutionGate()
+    )
+    #expect(absentOutcome.state == .succeeded)
+    let absentDelta = try #require(absentOutcome.reconciliation)
+    #expect(absentDelta.environmentAbsent)
+    #expect(!absentDelta.observationFailed)
+    #expect(absentDelta.removalState == .uninstalled)
+    #expect(absentDelta.removedCleanly)
+    #expect(absentDelta.ownership?.unknownReasonForTest == .notInstalled)
+    #expect(absentOutcome.message == nil)
+}
+
+@Test func uvUninstallReplacedEnvironmentAloneNamesNoShimSlot() async throws {
+    // Only the recorded environment path is replaced; every shim slot is gone. The result must not
+    // invent an empty shim name or claim that nothing was removed.
+    let fixture = try UvOpFixture("uninstall-env-replaced")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let prepareResult = await UvToolUninstallOperation.prepare(
+        definition: try fixture.definition(acceptedOperations: [.uvToolUninstall]),
+        diagnostic: fixture.diagnostic(),
+        environment: fixture.environment,
+        currentDirectory: fixture.root.path,
+        runner: fixture.queryRunner(),
+        gate: OperationExecutionGate(),
+        operationRootBaseURL: try uvOpOperationBase(fixture)
+    )
+    guard case .ready(let preparation) = prepareResult else {
+        Issue.record("the fixture must prepare")
+        return
+    }
+    let outcome = await UvToolUninstallOperation.execute(
+        confirmed: preparation,
+        environment: fixture.environment,
+        scan: { _, _, _ in fixture.diagnostic() },
+        reconcileAfterLaunch: { _ in (fixture.notInstalledDiagnostic(), fixture.environment) },
+        updateRunner: fixture.queryRunner(),
+        operationRunner: UvOpMutationRunner(onLaunch: {
+            try? FileManager.default.removeItem(at: fixture.envRoot)
+            for name in ["aider", uvOpHelperScript] {
+                uvOpRemoveIfPresent(fixture.binDir.appendingPathComponent(name))
+            }
+            try? FileManager.default.createDirectory(
+                at: fixture.envRoot, withIntermediateDirectories: true
+            )
+        }),
+        gate: OperationExecutionGate()
+    )
+    #expect(outcome.state == .uncertain)
+    let delta = try #require(outcome.reconciliation)
+    #expect(delta.environmentReplaced)
+    #expect(!delta.environmentAbsent)
+    #expect(delta.replacedShims.isEmpty)
+    #expect(delta.remainingShims.isEmpty)
+    #expect(delta.removalState == .replaced(remainingShims: []))
+    #expect(!delta.removedCleanly)
+    #expect(outcome.message
+        == "A different directory now occupies the recorded environment path. All recorded shims are gone.")
 }
 
 @Test func uvUninstallRefusesBeforeObservationWithoutTheGrant() async throws {

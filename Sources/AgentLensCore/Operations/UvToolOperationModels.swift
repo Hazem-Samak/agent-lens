@@ -624,11 +624,11 @@ struct UvToolMutationBinding: Equatable, Sendable {
 
 /// The Update requirement policy applied to the raw receipt requirements.
 ///
-/// Update refuses an exact pin anywhere (`==` without a wildcard, or `===`), a malformed or
-/// otherwise unprovable specifier, and any additional requirement. Standardized non-exact bounds,
-/// including `==X.*`, are preserved and applied to the fresh PyPI candidate facts. Extras (`--with`)
-/// stay outside D's proven production scope until an equivalent isolated production-argument case
-/// is accepted.
+/// Update refuses an exact pin anywhere (`==` without a wildcard, or `===`), including a
+/// parenthesized clause, together with a malformed or otherwise unprovable specifier, and any
+/// additional requirement. Standardized non-exact bounds, including `==X.*`, are preserved and
+/// applied to the fresh PyPI candidate facts. Extras (`--with`) stay outside D's proven production
+/// scope until an equivalent isolated production-argument case is accepted.
 enum UvToolRequirementPolicy {
     enum Outcome: Equatable {
         case allowed(PEP440SpecifierSet?)
@@ -650,16 +650,10 @@ enum UvToolRequirementPolicy {
         } catch {
             return .unsupportedSpecifier
         }
-        for clause in specifierText.split(separator: ",") {
-            let text = clause.trimmingCharacters(in: .whitespacesAndNewlines)
-            if text.hasPrefix("===") { return .pinned }
-            if text.hasPrefix("==") {
-                let operand = text.dropFirst(2)
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                // `==X.*` is a standardized non-exact bound and stays allowed.
-                if !operand.hasSuffix(".*") { return .pinned }
-            }
-        }
+        // The pin test runs on the parsed clauses, never on the raw text: a parenthesized
+        // `(==1.0)` or `( === 1.0 )` clause is the same exact pin as `==1.0`, and a raw prefix test
+        // would miss it. `==X.*` stays a supported non-exact bound.
+        if specifier.containsExactPin { return .pinned }
         return .allowed(specifier)
     }
 }

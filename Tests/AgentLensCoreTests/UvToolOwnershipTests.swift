@@ -687,3 +687,153 @@ private struct UvFixture {
         == ["aider-chat==0.85.0", "m14-sentinel"])
     #expect(result.verifiedInstallation?.pythonEnvironment?.extras == ["m14-sentinel"])
 }
+
+@Test func uvReceiptAcceptsHorizontalWhitespaceAndMultilineArrays() async throws {
+    let fixture = try UvFixture("receipt-whitespace")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    // Horizontal spaces and tabs are legal around keys, `=`, values and commas; a comment may
+    // stand between array elements; a value (here a multiline array) may continue on later lines.
+    let receipt = """
+    [tool]
+    requirements = [
+        # one requirement
+        { name\t=\t"aider-chat" } ,
+    ]
+    python\t=\t"\(fixture.envRoot.path)/bin/python"
+    entrypoints = [
+        { name = "aider" , install-path\t=\t"\(fixture.shim.path)" , from = "aider-chat" },
+    ]
+
+    [tool.options]
+    index = [
+        # a loopback index keeps this fixture offline
+        { url = "http://127.0.0.1:9/simple", explicit = false, default = true, format = "simple", authenticate = "auto" },
+    ]
+
+    """
+    try uvWrite(fixture.envRoot.appendingPathComponent("uv-receipt.toml"), receipt)
+    let result = try await fixture.verify(UvScriptedRunner(
+        toolDir: fixture.toolDir.path, binDir: fixture.binDir.path
+    ))
+    #expect(result.verifiedInstallation?.manager == .uvTool)
+    #expect(result.verifiedInstallation?.pythonEnvironment?.installer == "uv")
+}
+
+@Test func uvReceiptRejectsLineBreaksAtAssignmentAndInlineValueBoundaries() async throws {
+    // A key and its `=` must share a line; only horizontal whitespace may separate them.
+    let keyBreak = try UvFixture("receipt-key-break", receiptOverride: """
+    [tool]
+    requirements
+    = [{ name = "aider-chat" }]
+    entrypoints = []
+    """)
+    defer { try? FileManager.default.removeItem(at: keyBreak.root) }
+    let keyResult = try await keyBreak.verify(UvScriptedRunner(
+        toolDir: keyBreak.toolDir.path, binDir: keyBreak.binDir.path
+    ))
+    #expect(keyResult.unknownReason == .manifestInvalid)
+
+    // A value must start on the assignment line; a multiline array may only continue afterwards.
+    let valueBreak = try UvFixture("receipt-value-break", receiptOverride: """
+    [tool]
+    requirements =
+    [{ name = "aider-chat" }]
+    entrypoints = []
+    """)
+    defer { try? FileManager.default.removeItem(at: valueBreak.root) }
+    let valueResult = try await valueBreak.verify(UvScriptedRunner(
+        toolDir: valueBreak.toolDir.path, binDir: valueBreak.binDir.path
+    ))
+    #expect(valueResult.unknownReason == .manifestInvalid)
+
+    // The same boundary applies inside an inline table value.
+    let inlineBreak = try UvFixture("receipt-inline-break", receiptOverride: """
+    [tool]
+    requirements = [
+        { name =
+            "aider-chat" },
+    ]
+    entrypoints = []
+    """)
+    defer { try? FileManager.default.removeItem(at: inlineBreak.root) }
+    let inlineResult = try await inlineBreak.verify(UvScriptedRunner(
+        toolDir: inlineBreak.toolDir.path, binDir: inlineBreak.binDir.path
+    ))
+    #expect(inlineResult.unknownReason == .manifestInvalid)
+
+    // A comment cannot stand in for the assignment operator.
+    let commentBreak = try UvFixture("receipt-comment-break", receiptOverride: """
+    [tool]
+    requirements # not an assignment
+    = [{ name = "aider-chat" }]
+    entrypoints = []
+    """)
+    defer { try? FileManager.default.removeItem(at: commentBreak.root) }
+    let commentResult = try await commentBreak.verify(UvScriptedRunner(
+        toolDir: commentBreak.toolDir.path, binDir: commentBreak.binDir.path
+    ))
+    #expect(commentResult.unknownReason == .manifestInvalid)
+}
+
+@Test func uvReceiptConstraintDisplayKeepsSafeAcceptedWhitespace() {
+    // Accepted non-exact constraints (including parentheses and horizontal whitespace) are shown;
+    // anything outside the conservative display set is redacted to the validated name.
+    #expect(PythonProofSupport.safeConstraint("aider-chat", "==0.85.0") == "aider-chat==0.85.0")
+    #expect(
+        PythonProofSupport.safeConstraint("aider-chat", "(>= 0.80, < 0.87)")
+            == "aider-chat(>= 0.80, < 0.87)"
+    )
+    #expect(
+        PythonProofSupport.safeConstraint("aider-chat", "  >= 0.80  ") == "aider-chat>= 0.80"
+    )
+    #expect(PythonProofSupport.safeConstraint("aider-chat", "==0.86.*") == "aider-chat==0.86.*")
+    #expect(PythonProofSupport.safeConstraint("aider-chat", ">=\t0.80") == "aider-chat>= 0.80")
+    #expect(PythonProofSupport.safeConstraint("aider-chat", ">=0.80\n") == "aider-chat")
+    #expect(PythonProofSupport.safeConstraint("aider-chat", ";token=secret") == "aider-chat")
+    #expect(PythonProofSupport.safeConstraint("aider-chat", ">=0.80\n<0.87") == "aider-chat")
+    #expect(PythonProofSupport.safeConstraint("aider-chat", ">=0.80/../../secret") == "aider-chat")
+    #expect(PythonProofSupport.safeConstraint("aider-chat", "") == "aider-chat")
+    #expect(PythonProofSupport.safeConstraint("aider-chat", nil) == "aider-chat")
+}
+
+@Test func uvSelectedShimMustBeAnExactLexicalDirectChild() async throws {
+    let fixture = try UvFixture("noncanonical-selection")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    // `/./`, `//` and `/../bin/` all name the same node, but none of them is the lexical direct
+    // child of the verified shim root that the receipt and the proof must agree on.
+    for entry in [
+        fixture.binDir.path + "/./aider",
+        fixture.binDir.path + "//aider",
+        fixture.binDir.path + "/../bin/aider",
+    ] {
+        let result = await InstallationOwnershipVerifier.verify(
+            definition: try fixture.definition,
+            diagnostic: fixture.diagnostic(entryPath: entry),
+            environment: fixture.environment,
+            runner: UvScriptedRunner(toolDir: fixture.toolDir.path, binDir: fixture.binDir.path),
+            currentDirectory: fixture.root.path,
+            now: { Date(timeIntervalSince1970: 1_800_000_000) }
+        )
+        #expect(result.unknownReason == .managerEntryMismatch, "\(entry)")
+    }
+    // The exact direct child still verifies.
+    let exact = try await fixture.verify(UvScriptedRunner(
+        toolDir: fixture.toolDir.path, binDir: fixture.binDir.path
+    ))
+    #expect(exact.verifiedInstallation?.manager == .uvTool)
+}
+
+@Test func uvReceiptAcceptsPhysicalSpellingOfTheVerifiedBinRoot() async throws {
+    let fixture = try UvFixture("physical-receipt")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let binRoot = try #require(FileIdentityObserver.physicalPath(fixture.binDir.path))
+    let receipt = fixture.envRoot.appendingPathComponent("uv-receipt.toml")
+    let text = try String(contentsOf: receipt, encoding: .utf8)
+    let original = fixture.shim.path
+    #expect(text.contains(original))
+    try uvWrite(receipt, text.replacingOccurrences(of: original, with: binRoot + "/aider"))
+    let result = try await fixture.verify(UvScriptedRunner(
+        toolDir: fixture.toolDir.path, binDir: binRoot
+    ))
+    #expect(result.verifiedInstallation?.manager == .uvTool)
+}

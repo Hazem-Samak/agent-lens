@@ -32,6 +32,14 @@ enum UvToolOwnershipProbe {
         let toolDir: DirectoryIdentity
         let binDirPath: String
         let binDir: DirectoryIdentity
+
+        /// Foundation can report /var where uv records /private/var. Both roots were bound to
+        /// the same directory identity. Compare complete path spellings without rewriting any
+        /// component of the path supplied by the receipt.
+        func matchesReceiptShim(_ path: String, name: String) -> Bool {
+            path.utf8.elementsEqual(directChild(of: binDirPath, name: name).utf8)
+                || path.utf8.elementsEqual(directChild(of: binDir.physicalPath, name: name).utf8)
+        }
     }
 
     private struct IndexRecord: Sendable {
@@ -197,7 +205,9 @@ enum UvToolOwnershipProbe {
                     else { return .proofChanged }
                 }
                 for managed in mutation.managedShims {
-                    guard managed.scriptPath == binDirPath + "/" + managed.name,
+                    guard managed.installPath
+                            == UvToolOwnershipProbe.directChild(of: roots.binDirPath, name: managed.name),
+                          managed.scriptPath == binDirPath + "/" + managed.name,
                           UvToolOwnershipProbe.isSymbolicLink(
                             in: roots.binDir, name: managed.name
                           ),
@@ -298,10 +308,9 @@ enum UvToolOwnershipProbe {
         }
 
         let binDirPath = roots.binDirPath
-        let expectedShimPath = URL(fileURLWithPath: binDirPath, isDirectory: true)
-            .appendingPathComponent(definition.executableName)
-            .standardizedFileURL.path
-        guard selection.entryPath == expectedShimPath,
+        // The selected entry must be a direct child in the scanner's spelling of the bin root.
+        let expectedShimPath = directChild(of: binDirPath, name: definition.executableName)
+        guard selection.entryPath.utf8.elementsEqual(expectedShimPath.utf8),
               let shim = FileIdentityObserver.observeExecutable(entryPath: expectedShimPath),
               shim == selection
         else { return .failure(.managerEntryMismatch) }
@@ -322,7 +331,7 @@ enum UvToolOwnershipProbe {
         }
         let receipt: Receipt
         switch parseReceipt(receiptRead.data, packageName: declared.name, executableName: definition.executableName,
-                            expectedInstallPath: expectedShimPath) {
+                            roots: roots) {
         case .failure(let reason): return .failure(reason)
         case .success(let value): receipt = value
         }
@@ -719,9 +728,11 @@ enum UvToolOwnershipProbe {
             guard PythonProofSupport.isAbsolute(entrypoint.installPath) else {
                 return .failure(.managedShims)
             }
-            let expectedPath = proof.roots.binDirPath + "/" + entrypoint.name
-            guard URL(fileURLWithPath: entrypoint.installPath).standardizedFileURL.path
-                    == expectedPath,
+            let expectedPath = directChild(of: proof.roots.binDirPath, name: entrypoint.name)
+            // Exact lexical equality, never a standardized comparison: a receipt that spells the
+            // same node as `/bin/../bin/<name>` would let a later manager target disagree with the
+            // path this proof observed.
+            guard proof.roots.matchesReceiptShim(entrypoint.installPath, name: entrypoint.name),
                   installPaths.insert(expectedPath).inserted
             else { return .failure(.managedShims) }
             guard isSymbolicLink(in: proof.roots.binDir, name: entrypoint.name),
@@ -832,6 +843,13 @@ enum UvToolOwnershipProbe {
         let normalized = PythonPackageIdentity.normalized(packageName)
         let matches = names.filter { PythonPackageIdentity.normalized($0) == normalized }
         return matches.count == 1 && matches[0] == packageDirectoryName
+    }
+
+    /// The exact lexical direct child of one proved root. Receipt entry points, the selected
+    /// diagnostic path and every mutation target are compared with this spelling, so a path that
+    /// only standardizes to the same node (`./`, `..`, `//`) is refused instead of bound.
+    static func directChild(of directoryPath: String, name: String) -> String {
+        directoryPath.hasSuffix("/") ? directoryPath + name : directoryPath + "/" + name
     }
 
     /// Anchored `fstatat(AT_SYMLINK_NOFOLLOW)` type check. A managed shim must be a symlink, never
@@ -1028,7 +1046,7 @@ enum UvToolOwnershipProbe {
         _ data: Data,
         packageName: String,
         executableName: String,
-        expectedInstallPath: String
+        roots: Roots
     ) -> Result<Receipt, InstallationOwnershipReason> {
         guard let root = PythonReceiptTOML.parse(data) else {
             return .failure(.manifestInvalid)
@@ -1104,8 +1122,7 @@ enum UvToolOwnershipProbe {
             return .failure(matchingEntrypoints.isEmpty ? .executableNotDeclared : .ambiguousOwnership)
         }
         guard PythonProofSupport.isAbsolute(entrypoint.installPath),
-              URL(fileURLWithPath: entrypoint.installPath).standardizedFileURL.path
-                  == expectedInstallPath
+              roots.matchesReceiptShim(entrypoint.installPath, name: executableName)
         else { return .failure(.managerEntryMismatch) }
         guard PythonPackageIdentity.isValidDistributionName(entrypoint.from),
               PythonPackageIdentity.normalized(entrypoint.from)
@@ -1226,11 +1243,16 @@ private enum PythonReceiptTOML {
                     if !ensureTable(path: path, in: &root) { return nil }
                     currentPath = path
                 } else {
-                    // The observed receipt has no root-level keys; exact headers only.
+                    // The observed receipt has no root-level keys; exact headers only. The key, its
+                    // `=` and the start of the value must share one line: only horizontal
+                    // whitespace may separate them, so a newline or a comment can never stand in
+                    // for an assignment boundary. A value (notably a multiline array) may then
+                    // continue on later lines.
                     guard !currentPath.isEmpty,
-                          let key = parseKey(), skipTriviaAndExpect(0x3D),
-                          let value = parseValue(depth: 0, allowNewlines: true),
-                          requireLineEnd()
+                          let key = parseKey(), skipInlineSpaceAndExpect(0x3D)
+                    else { return nil }
+                    skipInlineSpace()
+                    guard let value = parseValue(depth: 0, allowNewlines: true), requireLineEnd()
                     else { return nil }
                     guard insert(value, key: key, path: currentPath, root: &root) else { return nil }
                 }
@@ -1326,9 +1348,10 @@ private enum PythonReceiptTOML {
             return String(decoding: bytes[start..<index], as: UTF8.self)
         }
 
+        /// Parses one value. The caller positions the cursor on the value's first byte; this never
+        /// skips leading whitespace itself, so an assignment boundary cannot hide a line break.
         private mutating func parseValue(depth: Int, allowNewlines: Bool) -> Value? {
             guard depth <= maximumDepth else { return nil }
-            if allowNewlines { skipTrivia() } else { skipInlineSpace() }
             guard index < bytes.count else { return nil }
             switch bytes[index] {
             case 0x22:
@@ -1435,9 +1458,12 @@ private enum PythonReceiptTOML {
                 skipInlineSpace()
                 if consume(0x7D) { return table }
                 guard table.count < maximumElements,
-                      let key = parseKey(), skipInlineSpaceAndExpect(0x3D),
-                      let value = parseValue(depth: depth, allowNewlines: false),
-                      table[key] == nil
+                      let key = parseKey(), skipInlineSpaceAndExpect(0x3D)
+                else { return nil }
+                // Only horizontal whitespace may follow `=`. An inline table is single-line, so
+                // `allowNewlines: false` still refuses a line break at this boundary.
+                skipInlineSpace()
+                guard let value = parseValue(depth: depth, allowNewlines: false), table[key] == nil
                 else { return nil }
                 table[key] = value
                 skipInlineSpace()
@@ -1483,11 +1509,6 @@ private enum PythonReceiptTOML {
                 return true
             }
             return false
-        }
-
-        private mutating func skipTriviaAndExpect(_ byte: UInt8) -> Bool {
-            skipTrivia()
-            return consume(byte)
         }
 
         private mutating func skipInlineSpaceAndExpect(_ byte: UInt8) -> Bool {

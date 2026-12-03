@@ -119,11 +119,16 @@ ownership was verified by that manager's probe — an npm candidate verified as 
 Homebrew formula candidate verified as a Homebrew formula copy, a Homebrew cask candidate verified
 as a Homebrew cask copy, or a uv tool candidate verified as a uv tool environment. A Homebrew cask
 additionally needs a supported support class: a cask with an app artifact or an uninstall stanza
-stays informational however its ownership verifies. A uv tool grant additionally needs a supported
-receipt (no exact pin on any receipt requirement, no unsupported channel or setting), an observed
-compatible interpreter, and an affirmative supported source; anything else is refused with a typed
-reason rather than silently retargeted. `hermes` and `aider` are the only entries that carry the two
-uv operations, each granted only after its own accepted disposable Update and Uninstall evidence.
+stays informational however its ownership verifies.
+
+Only `hermes` and `aider` have the two uv grants. Each operation has its own disposable acceptance
+evidence and requires fresh ownership of the selected environment and every receipt-managed shim.
+
+- **Update** requires the receipt’s sole supported public PyPI index and a newer stable release
+  compatible with the verified base interpreter and the recorded requirements. An exact pin on any
+  requirement, an unsupported channel or an unsupported receipt setting blocks Update.
+- **Uninstall** works offline. A pinned, direct-source or unknown-index installation remains eligible
+  when the app can verify the exact environment and all shims to remove.
 
 ## The capability matrix row
 
