@@ -28,8 +28,29 @@ public enum UpdateScanRenderer {
         guard case .updateAvailable(let installed, _) = result.status,
               result.localVersion == installed.text,
               let selectedEntryPath = result.selectedEntryPath,
-              let selectedTarget = result.selectedTarget,
-              result.diagnostic.detectedTool.version == installed.text,
+              let selectedTarget = result.selectedTarget
+        else {
+            return false
+        }
+        // A Python result compares the installed METADATA version, which is authoritative even
+        // when the CLI banner is missing or differs. The selection association still has to hold.
+        if result.pythonContext != nil {
+            switch result.diagnostic.selection {
+            case .winner(let candidate):
+                return result.diagnostic.detectedTool.state == .installedAndOnPath
+                    && candidate.kind.isLiveExecutable
+                    && candidate.entryPath == selectedEntryPath
+                    && candidate.canonicalTarget == selectedTarget
+            case .offPath(let candidate, _):
+                return result.diagnostic.detectedTool.state == .installedNotOnPath
+                    && candidate.kind.isLiveExecutable
+                    && candidate.entryPath == selectedEntryPath
+                    && candidate.canonicalTarget == selectedTarget
+            case .notInstalled, .inconsistent:
+                return false
+            }
+        }
+        guard result.diagnostic.detectedTool.version == installed.text,
               result.diagnostic.detectedTool.resolvedPath == selectedTarget
         else {
             return false
@@ -61,7 +82,7 @@ public enum UpdateScanRenderer {
         case .updateAvailable(_, let latest):
             return "\(result.displayName)  installed \(installed)  latest known \(latest.text)  update available"
         case .unknown(_, let reason):
-            return "\(result.displayName)  installed \(installed)  latest known —  unknown — \(explanation(for: reason, mode: mode, npm: result.npmPackage != nil))"
+            return "\(result.displayName)  installed \(installed)  latest known —  unknown — \(explanation(for: reason, mode: mode, npm: result.npmPackage != nil, python: result.pythonContext))"
         }
     }
 
@@ -75,6 +96,22 @@ public enum UpdateScanRenderer {
     }
 
     private static func provenanceLine(for result: ToolUpdateResult) -> String? {
+        // A result carrying Python context is a PyPI Simple observation. Its project, manager and
+        // observed interpreter are safe presentation facts; no receipt or URL is carried.
+        if let python = result.pythonContext {
+            var identity = "project \(python.project), \(python.manager.label)"
+            if let interpreter = python.interpreterVersion {
+                identity += ", Python \(interpreter)"
+            }
+            switch result.provenance {
+            case .none:
+                return nil
+            case .freshProbe(let observedAt):
+                return "source: PyPI Simple JSON metadata (\(identity)); checked at \(timestamp(observedAt))"
+            case .cache(let observedAt):
+                return "source: PyPI Simple JSON metadata cache (\(identity)); observed at \(timestamp(observedAt))"
+            }
+        }
         // A result carrying a cask token is a cask observation. Its provenance keeps the manager's
         // full token, tap, installed version and pin flag visible beside the cached/fresh source.
         if let fullToken = result.caskFullToken, let tap = result.caskTap,
@@ -113,7 +150,12 @@ public enum UpdateScanRenderer {
     }
 
     /// Neutral explanations per typed reason. Offline mode is named explicitly.
-    static func explanation(for reason: UnknownReason, mode: UpdateProbeMode, npm: Bool = false) -> String {
+    static func explanation(
+        for reason: UnknownReason,
+        mode: UpdateProbeMode,
+        npm: Bool = false,
+        python: PythonUpdateContext? = nil
+    ) -> String {
         switch reason {
         case .noRegistry: "no registry"
         case .networkUnavailable:
@@ -133,11 +175,23 @@ public enum UpdateScanRenderer {
         case .identityUnverified: "selected package could not be verified"
         case .diagnosticInconsistent: "PATH diagnostics are inconsistent"
         case .newerThanKnownMetadata: "installed version is newer than known metadata"
-        case .unsupportedRegistry: "unsupported registry"
+        case .unsupportedRegistry:
+            switch python?.provenance {
+            case .customIndex:
+                "Python package is from a custom index; PyPI was not queried"
+            case .nonRegistrySource:
+                "Python package is from a direct or non-registry source; PyPI was not queried"
+            case .unknown:
+                "Python package provenance is unknown; PyPI was not queried"
+            case .publicPyPI, nil:
+                "unsupported registry"
+            }
         case .unsupportedChannel: "unsupported update channel"
         case .budgetExhausted: "update stage budget exhausted"
         case .metadataInvalid: "invalid metadata"
         case .queryTimedOut: "metadata query timed out"
+        case .pythonInterpreterIncompatible:
+            "No newer release was shown to support this Python interpreter"
         case .caskTracksLatest: "cask version is :latest; no comparable latest version"
         case .caskAutoUpdates: "cask manages its own updates; no comparable latest version"
         case .caskDisabled: "cask is disabled; Homebrew does not upgrade it"

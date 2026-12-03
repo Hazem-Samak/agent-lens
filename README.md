@@ -4,7 +4,7 @@ A macOS-native utility that tells you **which AI CLI tools are actually installe
 
 This repository surfaces the diagnostic that no existing tool answers: when multiple copies of an AI CLI exist on your machine, which one wins — and why. See `AGENT_LENS_SCOPE.md` for the full scope and `DECISIONS.md` for settled design decisions.
 
-The [complete application roadmap](ROADMAP.md) maps the remaining work from Python tool support through signed distribution. **M0–M13 are delivered to `main`.** M10 landed in PR #1 at `65f7a82` (2026-11-08). M11, the fourteen-entry catalogue, landed in [PR #2](https://github.com/Hazem-Samak/agent-lens/pull/2) at `8d07ba4` (2026-11-12). M12, the native diagnostic and operation workflow, landed in [PR #3](https://github.com/Hazem-Samak/agent-lens/pull/3) at `934a26c` (2026-11-13); hosted CI passed on that merge ([run 43444962792](https://github.com/Hazem-Samak/agent-lens/actions/runs/43444962792)). The M8 keyboard-only Copy/Reveal check is closed. Only Codex has accepted npm Update and Uninstall. M13, native Homebrew management, is delivered to `main` by [PR #4](https://github.com/Hazem-Samak/agent-lens/pull/4) at `37bf2f4` (2026-11-27); hosted CI on that merge passed ([run 45968760057](https://github.com/Hazem-Samak/agent-lens/actions/runs/45968760057)). No public app release has been published.
+The [complete application roadmap](ROADMAP.md) maps the remaining work from Cargo tool support through signed distribution. **M0–M13 are delivered to `main`.** M10 landed in PR #1 at `65f7a82` (2026-11-08). M11, the fourteen-entry catalogue, landed in [PR #2](https://github.com/Hazem-Samak/agent-lens/pull/2) at `8d07ba4` (2026-11-12). M12, the native diagnostic and operation workflow, landed in [PR #3](https://github.com/Hazem-Samak/agent-lens/pull/3) at `934a26c` (2026-11-13); hosted CI passed on that merge ([run 43444962792](https://github.com/Hazem-Samak/agent-lens/actions/runs/43444962792)). The M8 keyboard-only Copy/Reveal check is closed. Only Codex has accepted npm Update and Uninstall. M13, native Homebrew management, is delivered to `main` by [PR #4](https://github.com/Hazem-Samak/agent-lens/pull/4) at `37bf2f4` (2026-11-27); hosted CI on that merge passed ([run 45968760057](https://github.com/Hazem-Samak/agent-lens/actions/runs/45968760057)). M14 adds Python tool support on `milestone/m14-python`. The [M14 walkthrough](walkthroughs/M14-python-acceptance.md) records the disposable tests and native app confirmations. Aider and Hermes each carry the two separately authorized `uv tool` Update/Uninstall grants after independent disposable acceptance; pip stays read-only and the CLI has no mutation verb. No public app release has been published.
 
 ## Catalogue and contributing
 
@@ -74,7 +74,7 @@ Cancel releases the owned operation scratch with no process. Confirm repeats a f
 
 After any launched removal the app rescans locally. Exit zero alone is not success: the exact recorded package directory must be observed absent and the selected target released, with no failed observation. A replacement directory, unreadable prefix, still-live target, nonzero exit, timeout, or cancellation is never reported as clean removal. The destructive sheet keeps Cancel as the default action; closing the window or quitting cancels and joins a launched operation and performs bounded reconciliation.
 
-Uninstall shares one mutation gate with Update; Update and Uninstall cannot run concurrently. There is no uninstall mutation CLI command. Uninstall remains unavailable for pip/uv, standalone, ambiguous, unverified, or unprotected-source cases. Homebrew formula and cask uninstalls are covered in [Confirmed Homebrew Uninstall](#confirmed-homebrew-uninstall).
+Uninstall shares one mutation gate with Update; Update and Uninstall cannot run concurrently. There is no uninstall mutation CLI command. Uninstall remains unavailable for pip, standalone, ambiguous, unverified, unprotected-source, or ungranted `uv tool` cases. Homebrew formula and cask uninstalls are covered in [Confirmed Homebrew Uninstall](#confirmed-homebrew-uninstall), and the granted uv tool cases in [Confirmed uv tool Uninstall](#confirmed-uv-tool-uninstall).
 
 Implementation and local verification evidence: [M10-D implementation](walkthroughs/M10-D-implementation.md).
 
@@ -104,12 +104,74 @@ After any launched removal the app rescans locally and reconciles the result; ex
 
 Implementation and local verification evidence: [M13 combined acceptance](walkthroughs/M13-combined-acceptance.md).
 
+## Confirmed uv tool Update
+
+For a selected, **verified** `uv tool` installation on one of the two granted entries (`aider`,
+`hermes`) whose status is `update available`, the native app can prepare an exact update preview.
+Ownership proof is the uv receipt and the manager's own roots, never the declared package name: the
+environment must resolve inside `uv tool dir`, the selected script must be the environment's managed
+shim, and a fresh proof binds the package, environment directory, shim, base interpreter and
+receipt settings. A declaration alone, a verified copy without a grant, or a grant without a
+declared candidate is never sufficient.
+
+The support class is narrow. Update runs exactly one command —
+`uv tool upgrade --no-config --no-progress --no-python-downloads --python <verified interpreter>
+<environment>` — with `UV_TOOL_DIR` and `UV_TOOL_BIN_DIR` bound to the verified roots, ambient uv
+configuration disabled, and no `--all`, force, reinstall, second package or index flag: the index is
+the one the receipt already bound. The app refuses to start the upgrade and reports the reason when the
+effective source is a custom index, a direct URL/VCS source or unknown provenance; when any receipt
+requirement carries an exact pin (`==` or `===`); when the receipt, channel or settings are
+unsupported; when no newer stable PEP 440 candidate satisfies the primary requirement and the
+observed interpreter's `Requires-Python`; or when live evidence drifts between preview and
+confirmation. The preview names the environment, interpreter, receipt constraints and the literal
+argv; it never promises a version.
+
+Cancel releases the owned operation scratch with no process. Confirm revalidates the live proof,
+roots, configuration and interpreter, then runs the command under the shared mutation gate, bounded
+to 180 seconds. After any launched operation the app rescans and reconciles: success requires exit
+zero, intact identity and constraints, and a strictly newer supported PEP 440 version. Version
+equality, a downgrade, an incomparable version, verification loss, cancellation and timeout are
+never reported as success, and a failed command may have mutated state.
+
+## Confirmed uv tool Uninstall
+
+For the same selected, verified uv tool installation, the app can prepare an exact offline
+uninstall preview naming the environment and every receipt-managed shim it may remove. Confirmation
+revalidates ownership and runs `uv tool uninstall --no-progress <environment>`, bounded to 60
+seconds. It needs no registry access and does not care about pins.
+
+After any launched removal the app rescans: clean removal requires the named environment to be gone
+and every managed shim accounted for. A shim replaced by another manager is reported and never
+deleted, a still-present or partially removed state is reported as observed, and a remaining copy of
+the executable on a different path is disclosed rather than hidden. Cancel, nonzero exit and
+timeout are never clean removal.
+
+The standalone `hermes` wrapper and every pip/pipx installation are out of scope: they are
+informational. A verified pip or pipx installation is a **read-only diagnostic** with environment
+root, environment kind (venv, pipx, PEP 668 externally managed, shared prefix), Python interpreter
+and installed package version — never a mutation affordance. The shipping CLI stays read-only:
+there is no uv or pip mutation verb in `agent-lens`.
+
+Implementation and independent verification evidence: [M14-G acceptance](walkthroughs/M14-python-acceptance.md).
+
 ## Update status limitations
 
-- **Homebrew formulae**, **supported Homebrew casks** and **npm-global** tools are checked. An npm tool
+- **Homebrew formulae**, **supported Homebrew casks**, **npm-global** tools and conditionally
+  **uv tool** tools are checked. An npm tool
   is only checked when its installation ownership and its effective registry were verified in the same
   probe stage; standalone, unsupported managers, and npm tools whose ownership or registry could not
   be verified show `unknown`.
+- Python tools are checked only when local proof is affirmative. A uv tool copy needs a receipt that
+  records the single supported public default index (`https://pypi.org/simple`, default, simple,
+  `explicit = false`, no direct source); an ordinary implicit uv index, a custom index, a direct or
+  VCS source and unknown provenance make **no** request and stay `unknown`. Every currently
+  supported pip/pipx layout carries unknown index provenance, so it performs no PyPI request and no
+  cache access. Candidate releases are filtered against the observed interpreter's `Requires-Python`;
+  when only newer releases need a newer Python, the status is `unknown` with an interpreter reason
+  and nothing newer is recommended. A compatible candidate is release metadata, not a promise that
+  uv's resolver or constraints will install it. Python metadata is reused for six hours from a
+  separate document (`~/Library/Caches/AgentLens/pypi-update-metadata-v1.json`, schema 1, capped at
+  1 MiB) keyed by normalized package name and interpreter version.
 - Latest values are **the latest known to Homebrew metadata**, not guaranteed newest upstream releases. The
   checker never runs `brew update`, so the displayed time is the observation time, not an upstream refresh time.
 - For a cask, the latest value is the manager's own verdict from bounded `brew info` and `brew outdated`
@@ -199,10 +261,10 @@ guarantee about the personal cache. The two-run `--check-updates` test is indire
 
 ### Continuous integration and its limits
 
-`.github/workflows/ci.yml` runs one check on `macos-15` with `DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer`,
+The build, tests and packaging job in `.github/workflows/ci.yml` runs on `macos-15` with `DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer`,
 no caches, no dependency install, read-only permissions and a 30-minute budget. It builds, runs the
 guard and its fixtures, an early isolation capacity gate, the full suite with `--no-parallel`, the debug app
-build and all nine packaging checks. The `macos-15` label is a mutable image: the job records the observed
+build and all ten packaging checks. The `macos-15` label is a mutable image: the job records the observed
 versions rather than assuming them. Requiring the check in branch protection is a separate
 repository-settings action and is not covered here.
 
@@ -211,11 +273,12 @@ stderr in separate receipts, records the producer exit verbatim, and then runs a
 verifier that writes a per-gate metrics JSON. The step's effective exit is the producer's nonzero exit
 unchanged, otherwise the verifier's exit, so a producer failure and a count-verification failure stay
 distinguishable. The verifier fails a gate on absent, zero, under-floor or actually-skipped results: the
-full suite accepts either one combined Swift Testing summary with at least 406 tests, or two
-component summaries satisfying the configured Core/AppSupport floors and total. Required named
+full suite accepts either one combined Swift Testing summary with at least 1,047 tests, or two
+component summaries satisfying the configured Core/AppSupport floors (863 and 184) and total.
+These floors match the full local M14-H run. Required named
 registry/schema/query tests must appear as passed events; combined mode additionally checks target
 anchor groups. The isolation gate requires at least one case; guard fixtures require their declared
-floor; packaging requires all nine. XCTest's `Executed 0 tests` wrapper is not counted as Swift
+floor; packaging requires all ten. XCTest's `Executed 0 tests` wrapper is not counted as Swift
 Testing cases. Failed events, skips and contradictory summaries fail verification.
 
 Two component summaries are matched to floors by count, not emission order; they are not attributed
@@ -223,6 +286,15 @@ to a target by position. Combined mode reports only the observed combined count,
 separate target totals. Parsing searches both captured streams; a summary split mid-line across
 streams fails closed. The summary step reports passed / failed / NOT RUN, counts and elapsed time,
 and fails when required evidence is missing.
+
+The separate real-uv job provisions pinned uv 0.13.10, builds the checkout, then drives
+the shipping Swift workflow through the disposable fixture and loopback index. It requires
+at least 124 fixture checks and 95 app-host checks, all four Aider and Hermes mutations to
+succeed, and zero upstream connections. The host applies fixture grants in memory. The
+verifier separately checks the grants in the packaged catalogue. The workflow uploads
+the evidence it collected on success or failure.
+The [M14 walkthrough](walkthroughs/M14-python-acceptance.md) records the native macOS
+Accessibility verification separately.
 
 Local tooling note (this workstation only, not a supported CI command): where Swift Testing macro
 discovery is intermittent, the invocation-local fallback adds `-Xswiftc -load-plugin-library -Xswiftc

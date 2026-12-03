@@ -8,7 +8,9 @@
 // This file also holds the scratch/filesystem helpers shared with SessionEnvironmentProviderTests
 // (same test target).
 
+import CryptoKit
 @testable import AgentLensCore
+import Darwin
 import Foundation
 import Testing
 @testable import AgentLensAppSupport
@@ -2373,4 +2375,726 @@ final class AppCaskUninstallRunner: OperationCommandRunner, @unchecked Sendable 
     #expect(!FileManager.default.fileExists(atPath: confirmed.preview.workingDirectory))
     let refreshed = try #require(result.snapshot?.entries.first { $0.registryID == "m13cask-id" })
     #expect(refreshed.installState == .notInstalled)
+}
+
+// MARK: - M14-F uv tool workflow boundary
+
+/// Deterministic read-only answers for the two uv root queries and the single C PyPI Simple-Index
+/// read. No real manager, network request or personal root is ever touched.
+final class AppUvQueryRunner: UpdateCommandRunner, @unchecked Sendable {
+    struct Invocation: Sendable {
+        let executablePath: String
+        let arguments: [String]
+    }
+
+    private let lock = NSLock()
+    private var recorded: [Invocation] = []
+    let toolDir: String
+    let binDir: String
+    let project: String
+    let releases: [(version: String, requiresPython: String?)]
+
+    init(
+        toolDir: String,
+        binDir: String,
+        project: String,
+        releases: [(version: String, requiresPython: String?)]
+    ) {
+        self.toolDir = toolDir
+        self.binDir = binDir
+        self.project = project
+        self.releases = releases
+    }
+
+    var invocations: [Invocation] { lock.lock(); defer { lock.unlock() }; return recorded }
+    var registryRequests: Int {
+        invocations.filter { $0.executablePath == "/usr/bin/curl" }.count
+    }
+    var uvQueries: [[String]] {
+        invocations.filter { $0.executablePath != "/usr/bin/curl" }.map(\.arguments)
+    }
+
+    func run(
+        executablePath: String,
+        arguments: [String],
+        environment: [String: String],
+        timeout: TimeInterval
+    ) async -> CommandOutcome {
+        lock.withLock {
+            recorded.append(Invocation(executablePath: executablePath, arguments: arguments))
+        }
+
+        if executablePath == "/usr/bin/curl" {
+            return .success(Self.pyPIResponse(project: project, releases: releases))
+        }
+        if arguments == ["tool", "dir"] {
+            return .success(Data((toolDir + "\n").utf8))
+        }
+        if arguments == ["tool", "dir", "--bin"] {
+            return .success(Data((binDir + "\n").utf8))
+        }
+        return .failure(.spawnFailure)
+    }
+
+    static func pyPIResponse(
+        project: String,
+        releases: [(version: String, requiresPython: String?)],
+        status: Int = 200,
+        contentType: String = PyPIUpdateProbe.simpleMediaType
+    ) -> Data {
+        let distribution = project.replacingOccurrences(of: "-", with: "_")
+        var files: [[String: Any]] = []
+        for release in releases {
+            var file: [String: Any] = [
+                "filename": "\(distribution)-\(release.version)-py3-none-any.whl",
+                "yanked": false,
+            ]
+            if let requiresPython = release.requiresPython {
+                file["requires-python"] = requiresPython
+            }
+            files.append(file)
+        }
+        let root: [String: Any] = [
+            "meta": ["api-version": "1.0"],
+            "name": project,
+            "files": files,
+        ]
+        var data = (try? JSONSerialization.data(withJSONObject: root, options: [.sortedKeys]))
+            ?? Data()
+        data.append(Data("\n\(status)\t\(contentType)\n".utf8))
+        return data
+    }
+}
+
+/// A mutation runner that performs the observable effect of the exact command it is given and
+/// records the invocation. It never launches a real manager.
+final class AppUvMutationRunner: OperationCommandRunner, @unchecked Sendable {
+    private let lock = NSLock()
+    private var calls = 0
+    private let onLaunch: @Sendable () -> Void
+    private let result: OperationCommandResult
+
+    init(
+        result: OperationCommandResult = OperationCommandResult(
+            stdout: Data("uv mutation applied\n".utf8), stderr: Data(),
+            stdoutTruncated: false, stderrTruncated: false,
+            exitStatus: 0, processStarted: true,
+            timedOut: false, cancelled: false, cleanupWarning: false
+        ),
+        onLaunch: @escaping @Sendable () -> Void = {}
+    ) {
+        self.result = result
+        self.onLaunch = onLaunch
+    }
+
+    var invocationCount: Int { lock.lock(); defer { lock.unlock() }; return calls }
+
+    func run(
+        executablePath: String,
+        arguments: [String],
+        environment: [String: String],
+        currentDirectory: String,
+        timeout: TimeInterval
+    ) async -> OperationCommandResult {
+        lock.withLock { calls += 1 }
+        onLaunch()
+        return result
+    }
+}
+
+private func appUvWrite(_ url: URL, _ contents: String) throws {
+    try FileManager.default.createDirectory(
+        at: url.deletingLastPathComponent(), withIntermediateDirectories: true
+    )
+    try Data(contents.utf8).write(to: url)
+}
+
+private func appUvWriteExecutable(_ url: URL, _ contents: String) throws {
+    try appUvWrite(url, contents)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+}
+
+private func appUvBase64URLSHA256(_ data: Data) -> String {
+    Data(SHA256.hash(data: data))
+        .base64EncodedString()
+        .replacingOccurrences(of: "+", with: "-")
+        .replacingOccurrences(of: "/", with: "_")
+        .replacingOccurrences(of: "=", with: "")
+}
+
+/// A disposable synthetic `uv tool` installation: an explicit tool/bin root pair, the environment
+/// receipt, pyvenv, dist-info and RECORD, its managed shims, and a synthetic `uv` executable. The
+/// C candidate facts come from the same scripted runner, so no network is used.
+struct AppUvToolFixture: Sendable {
+    let root: URL
+    let toolDir: URL
+    let binDir: URL
+    let managerDir: URL
+    let manager: URL
+    let baseBin: URL
+    let baseInterpreter: URL
+    let envRoot: URL
+    let envBin: URL
+    let distInfo: URL
+    let operationBase: URL
+    let cacheURL: URL
+    let environment: ShellEnvironment
+    let definitions: [DetectorDefinition]
+    let definition: DetectorDefinition
+    let queryRunner: AppUvQueryRunner
+
+    let packageName = "aider-chat"
+    let executableName = "aider"
+    let installedVersion = "0.85.0"
+    let candidateVersion = "0.86.2"
+    let managedScripts = ["aider", "aider-helper"]
+
+    init(_ label: String, accepted: [AcceptedOperation] = [.uvToolUpdate, .uvToolUninstall]) throws {
+        let rootValue = try appSupportScratchRoot(label)
+        let toolDirValue = rootValue.appendingPathComponent("tools", isDirectory: true)
+        let binDirValue = rootValue.appendingPathComponent("bin", isDirectory: true)
+        let managerDirValue = rootValue.appendingPathComponent("manager-bin", isDirectory: true)
+        let basePrefixValue = rootValue.appendingPathComponent("python-base", isDirectory: true)
+        let baseBinValue = basePrefixValue.appendingPathComponent("bin", isDirectory: true)
+        let baseInterpreterValue = baseBinValue.appendingPathComponent("python3.15")
+        let envRootValue = toolDirValue.appendingPathComponent("aider-chat", isDirectory: true)
+        let envBinValue = envRootValue.appendingPathComponent("bin", isDirectory: true)
+        let sitePackages = envRootValue.appendingPathComponent(
+            "lib/python3.15/site-packages", isDirectory: true
+        )
+        let distInfoValue = sitePackages.appendingPathComponent(
+            "aider_chat-0.85.0.dist-info", isDirectory: true
+        )
+        let operationBaseValue = rootValue.appendingPathComponent("operation-base", isDirectory: true)
+
+        try FileManager.default.createDirectory(at: binDirValue, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: managerDirValue, withIntermediateDirectories: true
+        )
+        try FileManager.default.createDirectory(at: baseBinValue, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: envBinValue, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: distInfoValue, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: operationBaseValue, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700]
+        )
+
+        let managerValue = managerDirValue.appendingPathComponent("uv")
+        try appUvWriteExecutable(managerValue, "#!/bin/sh\nexit 0\n")
+        try appUvWriteExecutable(baseInterpreterValue, "#!/bin/sh\nexit 0\n")
+        try appUvWrite(basePrefixValue.appendingPathComponent("lib/README"), "base prefix\n")
+        try FileManager.default.createSymbolicLink(
+            atPath: envBinValue.appendingPathComponent("python").path,
+            withDestinationPath: baseInterpreterValue.path
+        )
+        try appUvWrite(envRootValue.appendingPathComponent("pyvenv.cfg"), """
+        home = \(baseBinValue.path)
+        implementation = CPython
+        uv = 0.13.10
+        version_info = 3.15.2
+        include-system-site-packages = false
+
+        """)
+
+        let canonicalRoot = rootValue.resolvingSymlinksInPath()
+        let canonicalBaseInterpreter = baseInterpreterValue.resolvingSymlinksInPath()
+        let joinedPath = [managerDirValue.path, binDirValue.path].joined(separator: ":")
+        let environmentValue = ShellEnvironment(
+            shellPath: "/bin/zsh",
+            pathEntries: [
+                canonicalRoot.appendingPathComponent("manager-bin").path,
+                canonicalRoot.appendingPathComponent("bin").path,
+            ],
+            pathJoined: [
+                canonicalRoot.appendingPathComponent("manager-bin").path,
+                canonicalRoot.appendingPathComponent("bin").path,
+            ].joined(separator: ":"),
+            raw: ["PATH": joinedPath, "HOME": canonicalRoot.appendingPathComponent("home").path],
+            isDegraded: false
+        )
+        let data = Data("""
+        {"schemaVersion":2,"detectors":[{"id":"aider-id","displayName":"Aider","executableName":"aider","category":"aiCodingTool","packages":[{"manager":"uvTool","name":"aider-chat"},{"manager":"pip","name":"aider-chat"}],"acceptedOperations":[\(accepted.map { "\"\($0.rawValue)\"" }.joined(separator: ","))],"versionQuery":{"arguments":["--version"],"stream":"stdout","line":"first"}}]}
+        """.utf8)
+        let definitionsValue = try DetectorRegistry.validate(data: data)
+
+        self.root = canonicalRoot
+        self.toolDir = canonicalRoot.appendingPathComponent("tools", isDirectory: true)
+        self.binDir = canonicalRoot.appendingPathComponent("bin", isDirectory: true)
+        self.managerDir = canonicalRoot.appendingPathComponent("manager-bin", isDirectory: true)
+        self.manager = canonicalRoot.appendingPathComponent("manager-bin/uv")
+        self.baseBin = canonicalRoot.appendingPathComponent("python-base/bin", isDirectory: true)
+        self.baseInterpreter = canonicalBaseInterpreter
+        self.envRoot = canonicalRoot.appendingPathComponent("tools/aider-chat", isDirectory: true)
+        self.envBin = canonicalRoot.appendingPathComponent("tools/aider-chat/bin", isDirectory: true)
+        self.distInfo = self.envRoot.appendingPathComponent(
+            "lib/python3.15/site-packages/aider_chat-0.85.0.dist-info", isDirectory: true
+        )
+        self.operationBase = canonicalRoot.appendingPathComponent("operation-base", isDirectory: true)
+        self.cacheURL = canonicalRoot.appendingPathComponent("update-metadata-v1.json")
+        self.environment = environmentValue
+        self.definitions = definitionsValue
+        self.definition = definitionsValue[0]
+        self.queryRunner = AppUvQueryRunner(
+            toolDir: self.toolDir.path,
+            binDir: self.binDir.path,
+            project: "aider-chat",
+            releases: [("0.86.2", ">=3.10"), ("0.87.0", ">=3.10")]
+        )
+
+        try writeInstallation(version: installedVersion)
+    }
+
+    // MARK: Files
+
+    private func writeInstallation(version: String) throws {
+        for name in managedScripts {
+            try writeScript(name, version: version)
+        }
+        try writeReceipt()
+        try writeMetadata(version: version)
+        try writeEntryPoints()
+        try writeRecord()
+    }
+
+    /// One environment console script with a fresh inode, its managed shim, and the private bytes
+    /// the RECORD row hashes. The shim always resolves into the exact environment.
+    func writeScript(_ name: String, version: String) throws {
+        let script = envBin.appendingPathComponent(name)
+        try appUvWriteExecutable(
+            script, "#!/\(envBin.path)/python\nprint('\(name) \(version)')\n"
+        )
+        let shim = binDir.appendingPathComponent(name)
+        var info = Darwin.stat()
+        if shim.path.withCString({ Darwin.lstat($0, &info) }) == 0 {
+            try FileManager.default.removeItem(at: shim)
+        }
+        try FileManager.default.createSymbolicLink(
+            atPath: shim.path, withDestinationPath: script.path
+        )
+    }
+
+    private func writeReceipt() throws {
+        let requirements = "{ name = \"\(packageName)\" }"
+        let entrypoints = managedScripts.map { name in
+            "{ name = \"\(name)\", install-path = \"\(binDir.path)/\(name)\", from = \"\(packageName)\" }"
+        }
+        let text = """
+        [tool]
+        requirements = [\(requirements)]
+        python = "\(envBin.path)/python"
+        entrypoints = [
+        \(entrypoints.map { "    " + $0 + "," }.joined(separator: "\n"))
+        ]
+
+        [tool.options]
+        index = [{ url = "https://pypi.org/simple", explicit = false, default = true, format = "simple", authenticate = "auto" }]
+
+        """
+        try appUvWrite(envRoot.appendingPathComponent("uv-receipt.toml"), text)
+    }
+
+    private func writeMetadata(version: String) throws {
+        try appUvWrite(distInfo.appendingPathComponent("METADATA"), """
+        Metadata-Version: 2.1
+        Name: \(packageName)
+        Version: \(version)
+        Requires-Python: >=3.10
+
+        """)
+        try appUvWrite(distInfo.appendingPathComponent("INSTALLER"), "uv\n")
+    }
+
+    private func writeEntryPoints() throws {
+        let rows = managedScripts.map { "\($0) = aider_chat.cli:main" }
+        try appUvWrite(
+            distInfo.appendingPathComponent("entry_points.txt"),
+            "[console_scripts]\n" + rows.joined(separator: "\n") + "\n\n"
+        )
+    }
+
+    private func writeRecord() throws {
+        var rows: [String] = []
+        for name in managedScripts {
+            let data = try Data(contentsOf: envBin.appendingPathComponent(name))
+            rows.append("../../../bin/\(name),sha256=\(appUvBase64URLSHA256(data)),\(data.count)")
+        }
+        rows.append("aider_chat-0.85.0.dist-info/RECORD,,")
+        try appUvWrite(
+            distInfo.appendingPathComponent("RECORD"), rows.joined(separator: "\n") + "\n"
+        )
+    }
+
+    /// The observable effect of a successful `uv tool upgrade`: rebuilt scripts and shims, a new
+    /// distribution version and an unchanged receipt/pyvenv/environment identity.
+    func applyUpgrade(to version: String) throws {
+        for name in managedScripts {
+            try writeScript(name, version: version)
+        }
+        try writeRecord()
+        try writeMetadata(version: version)
+    }
+
+    /// The observable effect of a successful `uv tool uninstall`.
+    func applyUninstall() {
+        try? FileManager.default.removeItem(at: envRoot)
+        for name in managedScripts {
+            let shim = binDir.appendingPathComponent(name)
+            var info = Darwin.stat()
+            if shim.path.withCString({ Darwin.lstat($0, &info) }) == 0 {
+                try? FileManager.default.removeItem(at: shim)
+            }
+        }
+    }
+
+    // MARK: Service and published facts
+
+    func makeService(
+        operationRunner: OperationCommandRunner,
+        scanner: (any DiagnosticScannerFactory)? = nil,
+        clock: @escaping @Sendable () -> Date = fixedClock()
+    ) -> InventoryService {
+        let environment = self.environment
+        let definitions = self.definitions
+        let runner = self.queryRunner
+        let cacheURL = self.cacheURL
+        let root = self.root
+        let operationBase = self.operationBase
+        let source = SessionEnvironmentSource(
+            resolve: { environment },
+            loginShellPath: { "/bin/sh" },
+            capture: { _ in
+                ShellEnvironmentResolver.CaptureOutcome(dump: environment.raw, timedOut: false)
+            },
+            build: { _, _ in environment }
+        )
+        let diagnostics: InventoryService.DiagnosticScanner = if let scanner {
+            scanner.makeScanner()
+        } else {
+            { detector, env, cwd in
+                PathDiagnosticsScanner.scan(detector: detector, environment: env, currentDirectory: cwd)
+            }
+        }
+        return InventoryService(
+            environment: SessionEnvironmentProvider(source: source),
+            registry: { definitions },
+            scanner: diagnostics,
+            updateRunner: runner,
+            operationRunner: operationRunner,
+            operationGate: OperationExecutionGate(),
+            operationRootBaseURL: operationBase,
+            updateCacheURL: cacheURL,
+            currentDirectory: root.path,
+            clock: clock
+        )
+    }
+
+    /// A published entry carrying the sourced C result and the exact verified uv identity the
+    /// presentation gate and the service both read.
+    func publishedEntry(
+        _ entry: InventoryEntry,
+        ownership: InstallationOwnershipResult,
+        candidateVersion: String? = nil
+    ) -> InventoryEntry {
+        let selected = entry.diagnostic.observedSelectionPair
+        let installation = ownership.verifiedInstallation
+        let latest = candidateVersion ?? self.candidateVersion
+        return InventoryEntry(
+            definition: entry.definition,
+            diagnostic: entry.diagnostic,
+            update: ToolUpdateResult(
+                registryID: entry.registryID,
+                displayName: entry.definition.displayName,
+                diagnosticIndex: 0,
+                diagnostic: entry.diagnostic,
+                localVersion: installedVersion,
+                selectedEntryPath: selected?.entry,
+                selectedTarget: selected?.target,
+                selectedKegVersion: nil,
+                managerEntryPath: installation?.managerEntryPath,
+                managerTarget: installation?.managerTarget,
+                managerFingerprint: nil,
+                managerCellar: nil,
+                formulaStem: nil,
+                fullFormulaName: nil,
+                pythonContext: PythonUpdateContext(
+                    project: packageName,
+                    manager: .uvTool,
+                    registry: "Public PyPI",
+                    interpreterVersion: "3.15.2",
+                    installedVersion: installedVersion,
+                    bannerVersion: installedVersion,
+                    provenance: .publicPyPI
+                ),
+                status: .updateAvailable(
+                    installed: Version(installedVersion), latest: Version(latest)
+                ),
+                provenance: .freshProbe(observedAt: Date(timeIntervalSince1970: 1_800_000_000))
+            ),
+            ownership: ownership
+        )
+    }
+}
+
+private func appUvSeedPyPICache(project: String, cacheURL: URL, now: Date) -> PyPIUpdateMetadataCache {
+    let cache = PyPIUpdateMetadataCache(updateCacheURL: cacheURL, now: { now })
+    _ = cache.save([
+        PyPICachedFacts(
+            project: project,
+            interpreter: "3.15.2",
+            observedAt: now,
+            facts: PyPIProjectFacts(
+                project: project,
+                releases: [
+                    PyPIReleaseFact(
+                        version: "0.86.2",
+                        files: [PyPIReleaseFileFact(requiresPython: ">=3.10", requirementInvalid: false)]
+                    )
+                ]
+            )
+        )
+    ])
+    return cache
+}
+
+@Test func uvToolUpdatePreparationAndExecutionPublishTheFreshReconciliation() async throws {
+    let fixture = try AppUvToolFixture("m14f-uv-update")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let mutation = AppUvMutationRunner(onLaunch: { try? fixture.applyUpgrade(to: "0.86.2") })
+    let service = fixture.makeService(operationRunner: mutation)
+    let local = try await service.localSnapshot()
+    let scanned = try #require(local.entries.first)
+    let ownership = await service.verifyingOwnership(of: scanned)
+    #expect(ownership.verifiedInstallation?.manager == .uvTool)
+    let entry = fixture.publishedEntry(scanned, ownership: ownership)
+
+    // Sibling facts and another manager's document must survive the launched operation.
+    let cache = appUvSeedPyPICache(project: "aider-chat", cacheURL: fixture.cacheURL, now: now)
+    let sibling = appUvSeedPyPICache(project: "hermes-agent", cacheURL: fixture.cacheURL, now: now)
+    #expect(cache.lookup(project: "aider-chat", interpreter: "3.15.2") != nil)
+    let npmURL = NpmUpdateMetadataCache(updateCacheURL: fixture.cacheURL, now: { now }).fileURL
+    let caskURL = CaskUpdateMetadataCache(updateCacheURL: fixture.cacheURL, now: { now }).fileURL
+    try Data("npm-sentinel".utf8).write(to: npmURL)
+    try Data("cask-sentinel".utf8).write(to: caskURL)
+
+    let prepared = await service.prepareUvToolUpdate(for: entry)
+    guard case .ready(let preparation) = prepared else {
+        Issue.record("expected a uv tool update preparation, got \(prepared)")
+        return
+    }
+    let preview = preparation.preview
+    #expect(preview.registryID == "aider-id")
+    #expect(preview.packageName == "aider-chat")
+    #expect(preview.toolDir == fixture.toolDir.path)
+    #expect(preview.binDir == fixture.binDir.path)
+    #expect(preview.managedShimNames == ["aider", "aider-helper"])
+    #expect(preview.interpreterVersion == "3.15.2")
+    #expect(preview.baseInterpreterPath == fixture.baseInterpreter.path)
+    #expect(preview.timeoutSeconds == 180)
+    #expect(preview.arguments == [
+        "tool", "upgrade", "--no-config", "--no-progress", "--no-python-downloads",
+        "--python", fixture.baseInterpreter.path, "aider-chat",
+    ])
+    #expect(preview.index == "https://pypi.org/simple")
+    #expect(fixture.queryRunner.registryRequests == 1)
+
+    let result = await service.executeUvToolUpdate(preparation)
+    #expect(mutation.invocationCount == 1)
+    #expect(result.outcome.processStarted)
+    #expect(result.outcome.state == .succeeded)
+    #expect(result.outcome.reconciliation?.advance == .newer)
+    #expect(result.outcome.reconciliation?.proofIntact == true)
+    let refreshed = try #require(result.snapshot?.entries.first)
+    #expect(refreshed.installState == .installedAndOnPath)
+
+    // Only the affected project's cached facts were evicted.
+    #expect(cache.lookup(project: "aider-chat", interpreter: "3.15.2") == nil)
+    #expect(sibling.lookup(project: "hermes-agent", interpreter: "3.15.2") != nil)
+    #expect(try Data(contentsOf: npmURL) == Data("npm-sentinel".utf8))
+    #expect(try Data(contentsOf: caskURL) == Data("cask-sentinel".utf8))
+}
+
+@Test func uvToolUninstallPreparationAndExecutionRemoveTheExactEnvironment() async throws {
+    let fixture = try AppUvToolFixture("m14f-uv-uninstall")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let mutation = AppUvMutationRunner(onLaunch: { fixture.applyUninstall() })
+    let service = fixture.makeService(operationRunner: mutation)
+    let local = try await service.localSnapshot()
+    let scanned = try #require(local.entries.first)
+    let ownership = await service.verifyingOwnership(of: scanned)
+    #expect(ownership.verifiedInstallation?.manager == .uvTool)
+    let entry = InventoryEntry(
+        definition: scanned.definition,
+        diagnostic: scanned.diagnostic,
+        update: nil,
+        ownership: ownership
+    )
+    let cache = appUvSeedPyPICache(project: "aider-chat", cacheURL: fixture.cacheURL, now: now)
+    let sibling = appUvSeedPyPICache(project: "hermes-agent", cacheURL: fixture.cacheURL, now: now)
+    let cacheRequestsBefore = fixture.queryRunner.registryRequests
+
+    let prepared = await service.prepareUvToolUninstall(for: entry)
+    guard case .ready(let preparation) = prepared else {
+        Issue.record("expected a uv tool uninstall preparation, got \(prepared)")
+        return
+    }
+    #expect(preparation.preview.packageName == "aider-chat")
+    #expect(preparation.preview.managedShimNames == ["aider", "aider-helper"])
+    #expect(preparation.preview.timeoutSeconds == 60)
+    #expect(preparation.preview.arguments == ["tool", "uninstall", "--no-progress", "aider-chat"])
+    // Uninstall performs no registry request for preparation or execution.
+    #expect(fixture.queryRunner.registryRequests == cacheRequestsBefore)
+
+    let result = await service.executeUvToolUninstall(preparation)
+    #expect(mutation.invocationCount == 1)
+    #expect(result.outcome.processStarted)
+    #expect(result.outcome.state == .succeeded)
+    #expect(result.outcome.reconciliation?.removedCleanly == true)
+    let refreshed = try #require(result.snapshot?.entries.first)
+    #expect(refreshed.installState == .notInstalled)
+    #expect(fixture.queryRunner.registryRequests == cacheRequestsBefore)
+    #expect(cache.lookup(project: "aider-chat", interpreter: "3.15.2") == nil)
+    #expect(sibling.lookup(project: "hermes-agent", interpreter: "3.15.2") != nil)
+}
+
+@Test func uvToolWorkflowRefusesAGrantlessDefinitionBeforeAnyObserverRuns() async throws {
+    let fixture = try AppUvToolFixture("m14f-uv-ungranted", accepted: [])
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let mutation = AppFormulaCountingOperationRunner()
+    let service = fixture.makeService(operationRunner: mutation)
+    let local = try await service.localSnapshot()
+    let scanned = try #require(local.entries.first)
+    let requestsBefore = fixture.queryRunner.invocations.count
+
+    // A published uv identity and a sourced result are not a grant.
+    let entry = fixture.publishedEntry(scanned, ownership: makeUnsourcedUvOwnership(scanned))
+    let update = await service.prepareUvToolUpdate(for: entry)
+    guard case .unavailable(let updateReason) = update else {
+        Issue.record("an ungranted uv update must refuse")
+        return
+    }
+    #expect(updateReason == .operationNotAccepted)
+
+    let uninstall = await service.prepareUvToolUninstall(for: entry)
+    guard case .unavailable(let uninstallReason) = uninstall else {
+        Issue.record("an ungranted uv uninstall must refuse")
+        return
+    }
+    #expect(uninstallReason == .operationNotAccepted)
+    #expect(mutation.invocationCount == 0)
+    // The local snapshot above is the only scan work; the grant refusal observes nothing.
+    #expect(fixture.queryRunner.invocations.count == requestsBefore)
+}
+
+/// A verified uv identity for the published entry. Used only where the grant is the variable under
+/// test, so the shape is irrelevant beyond the exact selection pair.
+private func makeUnsourcedUvOwnership(_ entry: InventoryEntry) -> InstallationOwnershipResult {
+    let fingerprint = ExecutableFingerprint(
+        device: 1, inode: 2, mode: 0o755, size: 3,
+        modifiedSeconds: 4, modifiedNanoseconds: 5, changedSeconds: 6, changedNanoseconds: 7
+    )
+    let pair = entry.diagnostic.observedSelectionPair
+    let installation = VerifiedInstallation(
+        manager: .uvTool,
+        packageName: "aider-chat",
+        managerEntryPath: "/fixture/uv",
+        managerTarget: "/fixture/uv",
+        managerFingerprint: fingerprint,
+        managerRoot: "/fixture/tools",
+        installationRoot: "/fixture/tools/aider-chat",
+        selection: InstallationSelectionIdentity(
+            entryPath: pair?.entry ?? "",
+            canonicalTarget: pair?.target ?? "",
+            fingerprint: fingerprint
+        ),
+        pythonEnvironment: PythonEnvironmentMetadata(
+            installedVersion: "0.85.0",
+            interpreterVersion: "3.15.2",
+            requiresPython: ">=3.10",
+            environmentKind: .uvTool,
+            installer: "uv",
+            indexProvenance: .publicPyPI,
+            receiptConstraints: ["aider-chat"],
+            extras: []
+        )
+    )
+    return InstallationOwnershipResult(
+        registryID: entry.registryID,
+        observedSelectedEntry: pair?.entry,
+        observedSelectedTarget: pair?.target,
+        observedAt: Date(timeIntervalSince1970: 1_800_000_000),
+        outcome: .verified(installation)
+    )
+}
+
+@Test func uvToolUninstallRefusesWithoutVerifiedUvOwnership() async throws {
+    let fixture = try AppUvToolFixture("m14f-uv-uninstall-guard")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let mutation = AppFormulaCountingOperationRunner()
+    let service = fixture.makeService(operationRunner: mutation)
+    let local = try await service.localSnapshot()
+    let scanned = try #require(local.entries.first)
+
+    let unverified = await service.prepareUvToolUninstall(for: scanned)
+    guard case .unavailable(let reason) = unverified else {
+        Issue.record("an unverified uv uninstall must refuse")
+        return
+    }
+    #expect(reason == .identityUnverified)
+    #expect(mutation.invocationCount == 0)
+}
+
+@Test func uvToolUpdateRefusesWhenTheFreshSelectionTargetChanged() async throws {
+    let fixture = try AppUvToolFixture("m14f-uv-retarget")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let mutation = AppFormulaCountingOperationRunner()
+    let service = fixture.makeService(operationRunner: mutation)
+    let local = try await service.localSnapshot()
+    let scanned = try #require(local.entries.first)
+    let ownership = await service.verifyingOwnership(of: scanned)
+    let entry = fixture.publishedEntry(scanned, ownership: ownership)
+
+    // Retarget the fresh scan to a different canonical target. The clicked selection must refuse
+    // rather than adopting the new winner.
+    let other = fixture.root.appendingPathComponent("other/aider")
+    try appUvWriteExecutable(other, "#!/bin/sh\nexit 0\n")
+    let changedCandidate = PathCandidateObservation(
+        origin: .path(slotIndex: 0, directoryText: fixture.binDir.path),
+        entryPath: fixture.binDir.appendingPathComponent("aider").path,
+        kind: .executableSymlink,
+        canonicalTarget: other.path
+    )
+    let changed = ToolPathDiagnostic(
+        detectedTool: DetectedTool(
+            displayName: "Aider",
+            executableName: "aider",
+            state: .installedAndOnPath,
+            entryPath: changedCandidate.entryPath,
+            resolvedPath: other.path,
+            source: "standalone",
+            version: nil
+        ),
+        pathCandidates: [changedCandidate],
+        firstLiveCandidate: changedCandidate,
+        targetGroups: [PathTargetGroup(
+            canonicalTarget: other.path, entryPaths: [changedCandidate.entryPath], firstSlotIndex: 0
+        )],
+        repeatedPathSlotCount: 0,
+        sameTargetAliasCount: 0,
+        selection: .winner(changedCandidate),
+        shadowedInstallationCount: 0,
+        installationVersions: []
+    )
+    let retargetedService = fixture.makeService(
+        operationRunner: mutation,
+        scanner: FixedDiagnosticScanner(diagnostic: changed)
+    )
+    let result = await retargetedService.prepareUvToolUpdate(for: entry)
+    guard case .unavailable(let reason) = result else {
+        Issue.record("a changed fresh target must refuse the uv preparation")
+        return
+    }
+    #expect(reason == .identityUnverified)
+    #expect(mutation.invocationCount == 0)
 }

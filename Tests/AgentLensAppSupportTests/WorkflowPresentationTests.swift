@@ -1287,3 +1287,446 @@ private func caskUpdate(
         "This copy is classified as standalone. Agent Lens does not delete standalone files."
     ))
 }
+
+// MARK: - M14-F Python workflow routes
+
+/// A Python-declaring definition. Both candidates are declared so the read-only pip guidance and
+/// the uv route can be exercised on the same shape the catalogue uses.
+private func makePythonDefinition(
+    id: String = "aider-id",
+    packageName: String = "aider-chat",
+    declaresUvTool: Bool = true,
+    declaresPip: Bool = true,
+    accepted: [AcceptedOperation] = []
+) throws -> DetectorDefinition {
+    var packages: [(PackageManager, String)] = []
+    if declaresUvTool { packages.append((.uvTool, packageName)) }
+    if declaresPip { packages.append((.pip, packageName)) }
+    return try makeDefinition(
+        id: id,
+        displayName: "Aider",
+        packages: packages,
+        accepted: accepted
+    )
+}
+
+private func makePythonOwnership(
+    registryID: String = "aider-id",
+    manager: PackageManager = .uvTool,
+    packageName: String = "aider-chat",
+    entryPath: String = "/fixture/bin/tool",
+    target: String = "/fixture/targets/tool",
+    environmentKind: PythonEnvironmentKind = .uvTool,
+    indexProvenance: PythonIndexProvenance = .publicPyPI,
+    installedVersion: String = "0.85.0"
+) -> InstallationOwnershipResult {
+    let fingerprint = ExecutableFingerprint(
+        device: 1, inode: 2, mode: 0o755, size: 3,
+        modifiedSeconds: 4, modifiedNanoseconds: 5, changedSeconds: 6, changedNanoseconds: 7
+    )
+    let selection = InstallationSelectionIdentity(
+        entryPath: entryPath,
+        canonicalTarget: target,
+        fingerprint: fingerprint
+    )
+    let installation = VerifiedInstallation(
+        manager: manager,
+        packageName: packageName,
+        managerEntryPath: "/fixture/manager/bin/uv",
+        managerTarget: "/fixture/manager/bin/uv",
+        managerFingerprint: fingerprint,
+        managerRoot: "/fixture/tools",
+        installationRoot: "/fixture/tools/\(packageName)",
+        selection: selection,
+        pythonEnvironment: PythonEnvironmentMetadata(
+            installedVersion: installedVersion,
+            interpreterVersion: "3.15.2",
+            requiresPython: ">=3.10",
+            environmentKind: environmentKind,
+            installer: manager == .uvTool ? "uv" : "pip",
+            indexProvenance: indexProvenance,
+            receiptConstraints: [packageName],
+            extras: []
+        )
+    )
+    return InstallationOwnershipResult(
+        registryID: registryID,
+        observedSelectedEntry: entryPath,
+        observedSelectedTarget: target,
+        observedAt: Date(timeIntervalSince1970: 0),
+        outcome: .verified(installation)
+    )
+}
+
+/// One sourced C Python result. Defaults describe the exact uv tool route; every override is a
+/// contradiction or a stale identity.
+private func makePythonUpdate(
+    definition: DetectorDefinition,
+    diagnostic: ToolPathDiagnostic,
+    project: String = "aider-chat",
+    manager: PackageManager = .uvTool,
+    provenance: PythonIndexProvenance = .publicPyPI,
+    status: VersionStatus = .updateAvailable(installed: Version("0.85.0"), latest: Version("0.86.2")),
+    registryID: String? = nil,
+    selectedEntryPath: String? = nil,
+    selectedTarget: String? = nil,
+    npmPackage: String? = nil,
+    formulaStem: String? = nil,
+    fullFormulaName: String? = nil,
+    caskToken: String? = nil,
+    caskFullToken: String? = nil,
+    resultProvenance: UpdateProvenance = .freshProbe(observedAt: Date(timeIntervalSince1970: 0))
+) -> ToolUpdateResult {
+    ToolUpdateResult(
+        registryID: registryID ?? definition.id,
+        displayName: definition.displayName,
+        diagnosticIndex: 0,
+        diagnostic: diagnostic,
+        localVersion: "0.85.0",
+        selectedEntryPath: selectedEntryPath ?? "/fixture/bin/tool",
+        selectedTarget: selectedTarget ?? "/fixture/targets/tool",
+        selectedKegVersion: nil,
+        managerEntryPath: "/fixture/manager/bin/uv",
+        managerTarget: "/fixture/manager/bin/uv",
+        managerFingerprint: nil,
+        managerCellar: nil,
+        formulaStem: formulaStem,
+        fullFormulaName: fullFormulaName,
+        npmPackage: npmPackage,
+        npmRegistry: nil,
+        npmTag: nil,
+        npmVersion: nil,
+        caskToken: caskToken,
+        caskFullToken: caskFullToken,
+        pythonContext: PythonUpdateContext(
+            project: project,
+            manager: manager,
+            registry: provenance == .publicPyPI ? "Public PyPI" : nil,
+            interpreterVersion: "3.15.2",
+            installedVersion: "0.85.0",
+            bannerVersion: "0.85.0",
+            provenance: provenance
+        ),
+        status: status,
+        provenance: resultProvenance
+    )
+}
+
+@Test func promotedUvToolOffersBothControlsOnlyWithExactVerificationAndGrants() throws {
+    let definition = try makePythonDefinition(
+        accepted: [.uvToolUpdate, .uvToolUninstall]
+    )
+    let diagnostic = singleWinnerDiagnostic(source: "standalone")
+    let entry = makeEntry(
+        definition: definition,
+        diagnostic: diagnostic,
+        update: makePythonUpdate(definition: definition, diagnostic: diagnostic),
+        ownership: makePythonOwnership()
+    )
+    let presentation = ManagementPresentation(entry: entry)
+
+    #expect(presentation.update == .prepareUvToolUpdate)
+    #expect(presentation.update.isPrepare)
+    #expect(presentation.uninstall == .prepareUvToolUninstall)
+    #expect(presentation.uninstall.isPrepare)
+    // A verified uv tool copy is manager-owned, and its declared pip candidate adds nothing here.
+    #expect(presentation.otherLimits.isEmpty)
+}
+
+@Test func ungrantedUvToolOperationIsAClearRefusalNotAnArmedControl() throws {
+    let definition = try makePythonDefinition(accepted: [])
+    let diagnostic = singleWinnerDiagnostic(source: "standalone")
+    let entry = makeEntry(
+        definition: definition,
+        diagnostic: diagnostic,
+        update: makePythonUpdate(definition: definition, diagnostic: diagnostic),
+        ownership: makePythonOwnership()
+    )
+    let presentation = ManagementPresentation(entry: entry)
+
+    #expect(
+        presentation.update
+            == .unavailable(UvToolUpdateUnavailableReason.operationNotAccepted.message)
+    )
+    #expect(
+        presentation.uninstall
+            == .unavailable(UvToolUninstallUnavailableReason.operationNotAccepted.message)
+    )
+    #expect(!presentation.update.isPrepare)
+    #expect(!presentation.uninstall.isPrepare)
+}
+
+@Test func grantedUvToolWorkflowWithoutVerificationIsAVerificationHint() throws {
+    let definition = try makePythonDefinition(
+        accepted: [.uvToolUpdate, .uvToolUninstall]
+    )
+    let diagnostic = singleWinnerDiagnostic(source: "standalone")
+    let entry = makeEntry(
+        definition: definition,
+        diagnostic: diagnostic,
+        update: makePythonUpdate(definition: definition, diagnostic: diagnostic)
+    )
+    let presentation = ManagementPresentation(entry: entry)
+
+    #expect(
+        presentation.update
+            == .unavailable("Verify Installation to enable Update for this uv tool package.")
+    )
+    #expect(
+        presentation.uninstall
+            == .needsVerification("Verify Installation to enable Uninstall for this uv tool package.")
+    )
+    #expect(!presentation.update.isPrepare)
+    #expect(!presentation.uninstall.isPrepare)
+}
+
+@Test func uvToolUpdateRejectsStaleAndContradictoryEvidence() throws {
+    let definition = try makePythonDefinition(
+        accepted: [.uvToolUpdate, .uvToolUninstall]
+    )
+    let diagnostic = singleWinnerDiagnostic(source: "standalone")
+    let ownership = makePythonOwnership()
+    let variants: [(String, ToolUpdateResult, InstallationOwnershipResult?)] = [
+        (
+            "unsourced candidate",
+            makePythonUpdate(
+                definition: definition, diagnostic: diagnostic, resultProvenance: .none
+            ),
+            ownership
+        ),
+        (
+            "newer verification disagrees on index provenance",
+            makePythonUpdate(definition: definition, diagnostic: diagnostic),
+            makePythonOwnership(indexProvenance: .customIndex)
+        ),
+        (
+            "newer verification disagrees on installed version",
+            makePythonUpdate(definition: definition, diagnostic: diagnostic),
+            makePythonOwnership(installedVersion: "0.86.2")
+        ),
+        (
+            "another registry entry",
+            makePythonUpdate(
+                definition: definition, diagnostic: diagnostic, registryID: "other-id"
+            ),
+            ownership
+        ),
+        (
+            "another selected entry",
+            makePythonUpdate(
+                definition: definition, diagnostic: diagnostic,
+                selectedEntryPath: "/fixture/other/tool"
+            ),
+            ownership
+        ),
+        (
+            "another selected target",
+            makePythonUpdate(
+                definition: definition, diagnostic: diagnostic,
+                selectedTarget: "/fixture/targets/other"
+            ),
+            ownership
+        ),
+        (
+            "npm evidence",
+            makePythonUpdate(
+                definition: definition, diagnostic: diagnostic, npmPackage: "@scope/tool"
+            ),
+            ownership
+        ),
+        (
+            "formula evidence",
+            makePythonUpdate(
+                definition: definition, diagnostic: diagnostic,
+                formulaStem: "tool", fullFormulaName: "tool"
+            ),
+            ownership
+        ),
+        (
+            "cask evidence",
+            makePythonUpdate(
+                definition: definition, diagnostic: diagnostic,
+                caskToken: "tool", caskFullToken: "tool"
+            ),
+            ownership
+        ),
+        (
+            "pip context",
+            makePythonUpdate(
+                definition: definition, diagnostic: diagnostic, manager: .pip
+            ),
+            makePythonOwnership(manager: .pip, environmentKind: .virtualEnvironment)
+        ),
+        (
+            "custom index",
+            makePythonUpdate(
+                definition: definition, diagnostic: diagnostic, provenance: .customIndex
+            ),
+            ownership
+        ),
+        (
+            "unknown provenance",
+            makePythonUpdate(
+                definition: definition, diagnostic: diagnostic, provenance: .unknown
+            ),
+            ownership
+        ),
+        (
+            "another project",
+            makePythonUpdate(
+                definition: definition, diagnostic: diagnostic, project: "hermes-agent"
+            ),
+            ownership
+        ),
+        (
+            "npm ownership",
+            makePythonUpdate(definition: definition, diagnostic: diagnostic),
+            makePythonOwnership(manager: .npm)
+        ),
+        (
+            "verification of another target",
+            makePythonUpdate(definition: definition, diagnostic: diagnostic),
+            makePythonOwnership(target: "/fixture/targets/other")
+        ),
+        (
+            "verification of another package",
+            makePythonUpdate(definition: definition, diagnostic: diagnostic),
+            makePythonOwnership(packageName: "hermes-agent")
+        ),
+        (
+            "no verification",
+            makePythonUpdate(definition: definition, diagnostic: diagnostic),
+            nil
+        ),
+    ]
+    for (label, update, candidateOwnership) in variants {
+        let entry = makeEntry(
+            definition: definition,
+            diagnostic: diagnostic,
+            update: update,
+            ownership: candidateOwnership
+        )
+        let presentation = ManagementPresentation(entry: entry)
+        #expect(
+            presentation.update
+                != .prepareUvToolUpdate
+                && presentation.update != .prepareNpmUpdate
+                && presentation.update != .prepareFormulaUpdate
+                && presentation.update != .prepareCaskUpdate,
+            "\(label) must not arm a uv tool update"
+        )
+    }
+}
+
+@Test func uvToolUninstallRequiresVerifiedUvOwnershipAndItsOwnGrant() throws {
+    let definition = try makePythonDefinition(
+        accepted: [.uvToolUninstall]
+    )
+    let diagnostic = singleWinnerDiagnostic(source: "standalone")
+
+    // An npm verification can never authorize the uv route.
+    let npmVerified = makeEntry(
+        definition: definition,
+        diagnostic: diagnostic,
+        ownership: makePythonOwnership(manager: .npm)
+    )
+    #expect(
+        ManagementPresentation(entry: npmVerified).uninstall
+            == .needsVerification("Verify Installation to enable Uninstall for this uv tool package.")
+    )
+
+    // A verified uv copy with no uninstall grant is a refusal, not a control.
+    let ungranted = makeEntry(
+        definition: try makePythonDefinition(accepted: []),
+        diagnostic: diagnostic,
+        ownership: makePythonOwnership()
+    )
+    #expect(
+        ManagementPresentation(entry: ungranted).uninstall
+            == .unavailable(UvToolUninstallUnavailableReason.operationNotAccepted.message)
+    )
+
+    // The matching grant with the exact proof is the only armed shape.
+    let granted = makeEntry(
+        definition: definition,
+        diagnostic: diagnostic,
+        ownership: makePythonOwnership()
+    )
+    #expect(ManagementPresentation(entry: granted).uninstall == .prepareUvToolUninstall)
+
+    let wrongPackage = makeEntry(
+        definition: definition,
+        diagnostic: diagnostic,
+        ownership: makePythonOwnership(packageName: "hermes-agent")
+    )
+    #expect(!ManagementPresentation(entry: wrongPackage).uninstall.isPrepare)
+}
+
+@Test func everyPipEnvironmentKindGetsContextSpecificReadOnlyGuidance() throws {
+    let cases: [(PythonEnvironmentKind, String)] = [
+        (.virtualEnvironment, "Virtual environment (venv)"),
+        (.pipxEnvironment, "pipx environment"),
+        (.externallyManagedSystem, "Externally managed Python (PEP 668)"),
+        (.sharedPrefix, "Shared Python prefix"),
+    ]
+    for (kind, label) in cases {
+        let definition = try makePythonDefinition(
+            declaresUvTool: false,
+            accepted: []
+        )
+        let diagnostic = singleWinnerDiagnostic(source: "standalone")
+        let entry = makeEntry(
+            definition: definition,
+            diagnostic: diagnostic,
+            ownership: makePythonOwnership(manager: .pip, environmentKind: kind)
+        )
+        let presentation = ManagementPresentation(entry: entry)
+
+        #expect(presentation.update == .hidden)
+        #expect(presentation.uninstall == .hidden)
+        #expect(!presentation.update.isPrepare)
+        #expect(!presentation.uninstall.isPrepare)
+        let guidance = try #require(presentation.otherLimits.first { $0.contains("pip environments") })
+        #expect(guidance.contains(label))
+        #expect(guidance.contains(kind.guidance))
+        // A verified pip copy is manager-owned, never described as a standalone deletable file.
+        #expect(!guidance.contains("standalone"))
+        #expect(!presentation.otherLimits.contains { $0.contains("standalone") })
+    }
+}
+
+@Test func verifiedUvToolOwnershipSuppressesTheStandaloneSentenceWithoutAnyUpdateResult() throws {
+    let definition = try makePythonDefinition(
+        accepted: [.uvToolUpdate, .uvToolUninstall]
+    )
+    let entry = makeEntry(
+        definition: definition,
+        diagnostic: singleWinnerDiagnostic(source: "standalone"),
+        ownership: makePythonOwnership()
+    )
+    let presentation = ManagementPresentation(entry: entry)
+
+    #expect(presentation.update == .hidden)
+    #expect(presentation.uninstall == .prepareUvToolUninstall)
+    #expect(!presentation.otherLimits.contains { $0.contains("standalone") })
+}
+
+@Test func aPipContextUpdateNeverArmsEvenWithAStrayUvGrant() throws {
+    let definition = try makePythonDefinition(
+        declaresUvTool: false,
+        accepted: [.uvToolUpdate, .uvToolUninstall]
+    )
+    let diagnostic = singleWinnerDiagnostic(source: "standalone")
+    let entry = makeEntry(
+        definition: definition,
+        diagnostic: diagnostic,
+        update: makePythonUpdate(
+            definition: definition, diagnostic: diagnostic, manager: .pip
+        ),
+        ownership: makePythonOwnership(manager: .pip, environmentKind: .pipxEnvironment)
+    )
+    let presentation = ManagementPresentation(entry: entry)
+
+    #expect(presentation.update == .hidden)
+    #expect(presentation.uninstall == .hidden)
+}

@@ -3,6 +3,13 @@ name: CI
 # M10-A clean check. A fresh GitHub-hosted macOS runner with no caches and no dependency install,
 # so a green run means the checked-out commit builds and tests from scratch.
 #
+# The `python-acceptance` job is the M14-H hosted real-uv gate: it separately fetches the pinned
+# official uv artifact, builds the checkout with the selected Xcode toolchain, compiles the accepted
+# G headless host from that same build, and drives the Python fixture over a loopback-only index.
+# It is headless by design: no native app is launched and no hosted Accessibility evidence is
+# claimed (the walkthrough keeps that as a separate local observation). The host uses fixture
+# grants in memory. The verifier checks the packaged registry grants independently.
+#
 # The `macos-15` label names a MUTABLE image: the underlying macOS build, Xcode patch and
 # preinstalled tools can change without a change here. The job records observed versions rather than
 # assuming them, and a missing selected toolchain fails the job instead of silently falling back.
@@ -36,7 +43,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Prepare receipt runner and count verifier
+      - name: Prepare receipt runner
         shell: bash
         run: |
           set -euo pipefail
@@ -81,6 +88,10 @@ jobs:
           RUNNER
           chmod +x "$RUNNER_TEMP/run_gate.sh"
 
+      - name: Write the Swift and packaging count verifier
+        shell: bash
+        run: |
+          set -euo pipefail
           # Generated per run into runner temp (NOT a repository script). Validates executed and
           # skipped counts for count-bearing gates and writes a metrics JSON per gate.
           # Exit 0 = verification passed; 1 = count/skip evidence failed; 2 = unusable input.
@@ -154,6 +165,7 @@ jobs:
           #   M11-F final (measured at this candidate):      547 = Core 467 + AppSupport 80
           #   M12-E/F final (orchestrator-measured):         586 = Core 467 + AppSupport 119
           #   M13-H frozen product (local gate):            888 = Core 726 + AppSupport 162
+          #   M14-H combined local gate:                  1,047 = Core 863 + AppSupport 184
           # Floors sit at the final candidate, so a lost/zero/regressed target fails while an extra case
           # never does. R8's 37 new cases live in BundledRegistryResourceTests.swift; the new
           # local-only Python parser controls (Tests/Packaging/test_build_dev_app_accessor.py) are
@@ -192,11 +204,11 @@ jobs:
                   # Exactly one combined summary OR exactly two component summaries.
                   "summaries": [1, 2],
                   "targets": [
-                      {"label": "Core", "floor": 726},
-                      {"label": "AppSupport", "floor": 162},
+                      {"label": "Core", "floor": 863},
+                      {"label": "AppSupport", "floor": 184},
                   ],
-                  "total_floor": 888,
-                  "combined_total_floor": 888,
+                  "total_floor": 1047,
+                  "combined_total_floor": 1047,
                   # Each anchor is a real test FUNCTION name that appears on a passing run; file names
                   # never do. Both groups are required in either layout.
                   "required_passed_events": CORE_ANCHORS + APPSUPPORT_ANCHORS,
@@ -206,7 +218,7 @@ jobs:
                   ],
               },
               "build-dev-app": {"kind": "plain"},
-              "packaging": {"kind": "unittest", "floor": 9},
+              "packaging": {"kind": "unittest", "floor": 10},
           }
 
           def read_streams(receipts: Path, gate: str) -> list[tuple[str, str]]:
@@ -459,6 +471,11 @@ jobs:
           VERIFIER
           chmod +x "$RUNNER_TEMP/verify_counts.py"
 
+      - name: Record the build runner toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          RECEIPTS="$RUNNER_TEMP/receipts"
           {
             echo "github_repository: $GITHUB_REPOSITORY"
             echo "github_ref: $GITHUB_REF"
@@ -561,7 +578,7 @@ jobs:
             python3 scripts/build-dev-app.py \
             --scratch-root "$RUNNER_TEMP/dev-app" --configuration debug
 
-      - name: Packaging checks (all nine)
+      - name: Packaging checks (all ten)
         shell: bash
         env:
           RECEIPTS: ${{ runner.temp }}/receipts
@@ -720,3 +737,1159 @@ jobs:
             ${{ runner.temp }}/receipts/packaging.metrics.json
             ${{ runner.temp }}/receipts/summary.txt
             ${{ runner.temp }}/receipts/summary.metrics.json
+
+  # M14-H hosted real-uv gate. This job never launches the native app and never claims hosted
+  # Accessibility evidence: the accepted G fixture is headless here, while the native journey stays
+  # an orchestrator observation recorded in walkthroughs/M14-python-acceptance.md.
+  python-acceptance:
+    name: Hosted real-uv headless Python acceptance
+    runs-on: macos-15
+    # Bounded initial budget, not a measured performance claim. A timeout is a failure needing
+    # diagnosis and a reviewed budget revision — never an automatic retry.
+    timeout-minutes: 30
+    env:
+      # Invocation/job-local only. No sudo and no global `xcode-select` switch.
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - name: Check out the exact commit
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Prepare the M14 receipt runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          RECEIPTS="$RUNNER_TEMP/m14-receipts"
+          M14_SCRATCH="$RUNNER_TEMP/m14-scratch"
+          mkdir -p "$RECEIPTS"
+          printf 'RECEIPTS=%s\nM14_SCRATCH=%s\n' "$RECEIPTS" "$M14_SCRATCH" >> "$GITHUB_ENV"
+          cat > "$RUNNER_TEMP/record_gate.sh" <<'RECORDER'
+          #!/bin/bash
+          # Generated per run into runner temp; not a permanent repository script.
+          # Usage: record_gate.sh <gate-name> <argv...>
+          # Captures exact argv, separate raw stdout/stderr, elapsed time and the producer exit status.
+          # Unlike the build/test recorder, no count verifier runs here: the M14 verifier reads every
+          # receipt, the retained fixture evidence and the host report in one fail-closed pass.
+          set -uo pipefail
+          gate="$1"; shift
+          rec="${RECEIPTS:?RECEIPTS is not set}"
+          argv_json="$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "$@")"
+          {
+            echo "gate: $gate"
+            echo "argv: $argv_json"
+            echo "cwd: $(pwd)"
+            echo "started_epoch: $(date +%s)"
+          } > "$rec/$gate.command.txt"
+          start=$(python3 -c 'import time; print(time.monotonic())')
+          "$@" > "$rec/$gate.stdout" 2> "$rec/$gate.stderr"
+          status=$?
+          end=$(python3 -c 'import time; print(time.monotonic())')
+          python3 -c 'import sys; print(f"elapsed_seconds: {float(sys.argv[2]) - float(sys.argv[1]):.3f}")' "$start" "$end" \
+            >> "$rec/$gate.command.txt"
+          echo "producer_exit: $status" >> "$rec/$gate.command.txt"
+          echo "===== $gate stdout ====="; cat "$rec/$gate.stdout"
+          echo "===== $gate stderr ====="; cat "$rec/$gate.stderr"
+          exit "$status"
+          RECORDER
+          chmod +x "$RUNNER_TEMP/record_gate.sh"
+
+      # Keep the generated verifier split at a function boundary to fit GitHub's run-step limit.
+      - name: Write the M14 fixture evidence verifier
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Generated per run into runner temp (NOT a repository script). Fail-closed verification:
+          # every producer exit, the pinned uv provenance, the loopback-only fixture evidence, the
+          # four per-tool mutations and the host check floor are re-derived from retained bytes.
+          cat > "$RUNNER_TEMP/verify_m14.py" <<'VERIFIER'
+          #!/usr/bin/env python3
+          """Fail-closed verification of the hosted M14-H real-uv headless acceptance gate.
+
+          Reads only the retained per-run receipts and the fixture-root evidence the accepted G
+          harness wrote. Missing evidence fails: a green step, an absent file or an altered summary
+          is never treated as a pass. The verifier never launches uv, a fixture process or a product.
+
+          Usage:
+              verify_m14.py <receipts> <fixture-root> <products> <artifact-dir> <base-python> <registry> [<host-bin>]
+          """
+          import hashlib
+          import json
+          import platform
+          import re
+          import shutil
+          import sys
+          import time
+          from pathlib import Path
+
+          PIN = {
+              "version": "0.13.10",
+              "version_line": "uv 0.13.10 (e3e7c1eac 2026-11-24 aarch64-apple-darwin)",
+              "artifact": "uv-aarch64-apple-darwin.tar.gz",
+              "release_dir": "uv-aarch64-apple-darwin",
+              "archive_size": 14700626,
+              "archive_sha256": "e419bf07533bdbf48795fc793601c834dd79db57a8c49ce8e25cfe3a8639958d",
+              "binary_sha256": "4ff271e49765b1d8ed72cfbf720401941efccac6b2997ce87bb05ee790312ab3",
+              "artifact_url": "https://github.com/astral-sh/uv/releases/download/0.13.10/uv-aarch64-apple-darwin.tar.gz",
+              "checksum_url": "https://github.com/astral-sh/uv/releases/download/0.13.10/uv-aarch64-apple-darwin.tar.gz.sha256",
+          }
+          PUBLIC_INDEX = "https://pypi.org/simple"
+          FIXTURE_HOSTS = {"pypi.org", "fixture-index.example.invalid"}
+          FIXTURE_CHECK_FLOOR = 124
+          HOST_CHECK_FLOOR = 95
+          MAX_ROOT_BYTES = 89
+          # package -> (host check id, installed version, compatible version)
+          TOOLS = {
+              "aider": ("aider-chat", "0.85.0", "0.86.2"),
+              "hermes": ("hermes-agent", "0.23.1", "0.24.0"),
+          }
+          GUARDED_RE = re.compile(
+              r"^(aider|hermes) exactly one guarded "
+              r"(upgrade launched with the frozen argv/environment|uninstall launched under the offline profile)$"
+          )
+          GATES = [
+              ("uv-provision", "pinned uv artifact provisioning"),
+              ("m14-products", "Swift product build"),
+              ("m14-headless-driver", "headless driver compile"),
+              ("m14-fixture", "real-uv fixture session"),
+              ("m14-host", "integrated headless host"),
+          ]
+
+
+          class Report:
+              def __init__(self, receipts):
+                  self.receipts = Path(receipts)
+                  self.problems = []
+                  self.passes = 0
+
+              def check(self, name, ok, detail=None):
+                  if ok:
+                      self.passes += 1
+                      print(f"check: PASS: {name}")
+                  else:
+                      self.problems.append(name)
+                      suffix = ""
+                      if detail is not None:
+                          suffix = " :: " + json.dumps(detail, default=str)[:900]
+                      print(f"check: FAIL: {name}{suffix}")
+
+              def json_at(self, path, label):
+                  path = Path(path)
+                  try:
+                      return json.loads(path.read_text())
+                  except Exception as error:  # noqa: BLE001 - evidence absence is a verification failure
+                      self.check(f"{label} is readable JSON", False, f"{path}: {error!r}")
+                      return None
+
+              def text_at(self, path, label):
+                  try:
+                      return Path(path).read_text(errors="replace")
+                  except Exception as error:  # noqa: BLE001
+                      self.check(f"{label} is readable text", False, f"{path}: {error!r}")
+                      return None
+
+
+          def sha256_file(path):
+              digest = hashlib.sha256()
+              with open(str(path), "rb") as handle:
+                  for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                      digest.update(chunk)
+              return digest.hexdigest()
+
+
+          def regular_non_symlink(path):
+              path = Path(path)
+              return path.is_file() and not path.is_symlink()
+
+
+          def gate_exit(receipts, gate):
+              path = Path(receipts) / f"{gate}.command.txt"
+              if not path.exists():
+                  return None
+              for line in path.read_text(errors="replace").splitlines():
+                  if line.startswith("producer_exit: "):
+                      try:
+                          return int(line.split(": ", 1)[1])
+                      except ValueError:
+                          return None
+              return None
+
+
+          def version_tuple(text):
+              match = re.match(r"^(\d+)\.(\d+)(?:\.(\d+))?", str(text or "").strip())
+              if not match:
+                  return None
+              return tuple(int(part or 0) for part in match.groups())
+
+
+          def check_gates(report):
+              exits = {}
+              for gate, label in GATES:
+                  value = gate_exit(report.receipts, gate)
+                  exits[gate] = value
+                  report.check(f"{gate} receipt records a producer exit ({label})", value is not None)
+                  if value is not None:
+                      report.check(f"{gate} producer exited zero", value == 0, {"producer_exit": value})
+              return exits
+
+
+          def check_provisioning(report, artifact_dir):
+              artifact_dir = Path(artifact_dir)
+              provenance = report.json_at(artifact_dir / "provenance.json", "pinned uv provenance")
+              observed = {}
+              if provenance is not None:
+                  pin = provenance.get("pin") if isinstance(provenance.get("pin"), dict) else {}
+                  observed = {key: pin.get(key) for key in PIN}
+                  report.check(
+                      "provisioning fetched only the pinned official uv artifact",
+                      pin.get("version") == PIN["version"]
+                      and pin.get("artifact_url") == PIN["artifact_url"]
+                      and pin.get("checksum_url") == PIN["checksum_url"]
+                      and pin.get("archive_sha256") == PIN["archive_sha256"]
+                      and pin.get("binary_sha256") == PIN["binary_sha256"]
+                      and pin.get("archive_size") == PIN["archive_size"]
+                      and pin.get("version_line") == PIN["version_line"],
+                      pin,
+                  )
+                  steps = provenance.get("steps") if isinstance(provenance.get("steps"), list) else []
+                  report.check(
+                      "every provisioning step (curl, checksum, extract, version) exited zero",
+                      len(steps) >= 3 and all(isinstance(step, dict) and step.get("exit") == 0 for step in steps),
+                      [step.get("exit") if isinstance(step, dict) else step for step in steps],
+                  )
+                  report.check("provisioning downloaded the artifact", provenance.get("download_used") is True,
+                               provenance.get("download_used"))
+              archive = artifact_dir / PIN["artifact"]
+              report.check(
+                  "pinned uv archive is the exact official size on disk",
+                  regular_non_symlink(archive) and archive.stat().st_size == PIN["archive_size"],
+                  {"path": str(archive)},
+              )
+              binary = artifact_dir / PIN["release_dir"] / "uv"
+              binary_ok = regular_non_symlink(binary) and sha256_file(binary) == PIN["binary_sha256"]
+              report.check("checked pinned uv binary is the exact official digest", binary_ok, {"path": str(binary)})
+              return observed
+
+
+          def check_fixture(report, root, base_python_arg):
+              evidence = Path(root) / "evidence"
+              summary = report.json_at(evidence / "summary.json", "fixture summary")
+              observed = {}
+              observed_base = {}
+              if summary is None:
+                  return observed, observed_base
+              checks = summary.get("checks") if isinstance(summary.get("checks"), dict) else {}
+              report.check("fixture ran the integrated G mode", summary.get("mode") == "integrated", summary.get("mode"))
+              report.check("fixture session completed and passed", summary.get("status") == "passed", summary.get("status"))
+              report.check("fixture reports an integrated host session",
+                           summary.get("integrated") is True and summary.get("host_session") is True)
+              passed = checks.get("passed", 0) or 0
+              failed = checks.get("failed", 1)
+              total = checks.get("total", 0) or 0
+              report.check(
+                  f"fixture passed at least {FIXTURE_CHECK_FLOOR} checks with zero failures",
+                  failed == 0 and passed >= FIXTURE_CHECK_FLOOR and total == passed + failed,
+                  checks,
+              )
+              report.check("fixture root is the exact owned short physical root", summary.get("root") == str(root),
+                           summary.get("root"))
+
+              endpoint = summary.get("endpoint") if isinstance(summary.get("endpoint"), dict) else {}
+              report.check(
+                  "fixture endpoint is loopback-only with zero upstream connections",
+                  endpoint.get("loopback_only") is True
+                  and endpoint.get("upstream_connections") == 0
+                  and sorted(endpoint.get("hosts") or []) == sorted(FIXTURE_HOSTS)
+                  and isinstance(endpoint.get("request_count"), int)
+                  and endpoint.get("request_count") > 0
+                  and endpoint.get("public_index") == PUBLIC_INDEX,
+                  endpoint,
+              )
+
+              uv = summary.get("uv") if isinstance(summary.get("uv"), dict) else {}
+              observed = {
+                  "version": uv.get("version"),
+                  "version_line": uv.get("version_line"),
+                  "binary": uv.get("binary"),
+                  "binary_sha256": uv.get("binary_sha256"),
+                  "archive_sha256": uv.get("archive_sha256"),
+                  "archive_size": uv.get("archive_size"),
+              }
+              report.check(
+                  "fixture executed the pinned uv 0.13.10 arm64 build and recorded its exact digests",
+                  uv.get("version") == PIN["version"]
+                  and uv.get("version_line") == PIN["version_line"]
+                  and uv.get("binary_sha256") == PIN["binary_sha256"]
+                  and uv.get("archive_sha256") == PIN["archive_sha256"],
+                  observed,
+              )
+              staged_uv = Path(root) / "uv" / "uv"
+              report.check(
+                  "staged uv copy is the exact checked binary",
+                  regular_non_symlink(staged_uv) and sha256_file(staged_uv) == PIN["binary_sha256"],
+                  {"path": str(staged_uv)},
+              )
+              report.check(
+                  "staged uv copy is inside the fixture root and is the recorded binary",
+                  str(uv.get("binary") or "").startswith(str(root) + "/"),
+                  uv.get("binary"),
+              )
+
+              base = summary.get("base_python") if isinstance(summary.get("base_python"), dict) else {}
+              base_version = version_tuple(base.get("version"))
+              observed_base = {
+                  "path": base.get("path"),
+                  "realpath": base.get("realpath"),
+                  "version": base.get("version"),
+                  "version_output": base.get("version_output"),
+              }
+              report.check(
+                  "fixture base interpreter is a supported Python 3.10-3.98 runtime",
+                  base_version is not None and (3, 10) <= base_version[:2] < (3, 99)
+                  and str(base.get("version_output") or "").strip() == f"Python {base.get('version')}",
+                  observed_base,
+              )
+              report.check(
+                  "fixture used the CI-selected base interpreter",
+                  base_python_arg in (None, "-", "") or base.get("path") == base_python_arg,
+                  {"expected": base_python_arg, "observed": base.get("path")},
+              )
+
+              setup = report.json_at(evidence / "integrated-setup.json", "integrated fixture setup")
+              if setup is not None:
+                  for tool_id, (package, installed, compatible) in TOOLS.items():
+                      tool = (setup.get("tools") or {}).get(tool_id) or {}
+                      facts = tool.get("receipt") if isinstance(tool.get("receipt"), dict) else {}
+                      index = facts.get("index") if isinstance(facts.get("index"), list) else []
+                      launcher = tool.get("launcher") if isinstance(tool.get("launcher"), dict) else {}
+                      report.check(
+                          f"{tool_id} install receipt records the sole affirmative public index and unpinned requirement",
+                          tool.get("install_exit") == 0
+                          and tools_installed(tool, package, installed)
+                          and len(index) == 1
+                          and index[0].get("url") == PUBLIC_INDEX
+                          and index[0].get("explicit") is False
+                          and index[0].get("default") is True
+                          and facts.get("requirements") == [{"name": package}]
+                          and facts.get("python") == base.get("path"),
+                          {"index": index, "requirements": facts.get("requirements")},
+                      )
+                      report.check(
+                          f"{tool_id} console script is the direct launcher inside the 127-byte bound",
+                          launcher.get("direct") is True
+                          and launcher.get("shell_trampoline") is False
+                          and launcher.get("interpreter_bytes", 999) <= 127
+                          and launcher.get("limit") == 127,
+                          launcher,
+                      )
+                      report.check(f"{tool_id} fixture roles pin {installed} -> {compatible}",
+                                   installed == tool.get("installed_version"), tool.get("installed_version"))
+                  for label in ("integrated-aider-installed", "integrated-hermes-installed"):
+                      copy = evidence / "receipts" / label / "uv-receipt.toml"
+                      body = report.text_at(copy, f"{label} receipt copy")
+                      if body is not None:
+                          report.check(
+                              f"{label} retained receipt copy records the public index and no direct source",
+                              PUBLIC_INDEX in body
+                              and "direct_url" not in body
+                              and re.search(r"(?m)^\s*path\s*=", body) is None
+                              and 'url = "file:' not in body,
+                              body[:400],
+                          )
+
+              report_doc = report.json_at(evidence / "report.json", "fixture report")
+              if report_doc is not None:
+                  failed_checks = report_doc.get("failed_checks") if isinstance(report_doc.get("failed_checks"), list) else None
+                  case_receipts = report_doc.get("checks")
+                  report.check(
+                      "fixture report has no failed check, a passed status and recorded steps",
+                      report_doc.get("status") == "passed"
+                      and failed_checks == []
+                      and isinstance(case_receipts, list)
+                      and len(case_receipts) == total
+                      and all(isinstance(case, dict) and case.get("ok") is True for case in case_receipts)
+                      and isinstance(report_doc.get("steps"), int)
+                      and report_doc.get("steps") > 0,
+                      {"status": report_doc.get("status"), "failed": len(failed_checks or [])},
+                  )
+
+              session = report.json_at(evidence / "host-session.json", "finished host session")
+              if session is not None:
+                  report.check(
+                      "fixture host session was stopped by the operator, not timed out",
+                      session.get("stopped") is True
+                      and session.get("mode") == "integrated"
+                      and session.get("loopback_only") is True
+                      and session.get("upstream_connections") == 0
+                      and isinstance(session.get("proxy_port"), int)
+                      and session.get("proxy_port") > 0,
+                      {key: session.get(key) for key in ("stopped", "mode", "loopback_only", "upstream_connections")},
+                  )
+
+              interface = report.json_at(evidence / "interface.json", "fixture interface")
+              if interface is not None:
+                  iuv = interface.get("uv") if isinstance(interface.get("uv"), dict) else {}
+                  iendpoint = interface.get("endpoint") if isinstance(interface.get("endpoint"), dict) else {}
+                  profiles = interface.get("profiles") if isinstance(interface.get("profiles"), dict) else {}
+                  report.check(
+                      "interface binds the pinned uv, the loopback endpoint and the owned root",
+                      interface.get("root") == str(root)
+                      and iuv.get("sha256") == PIN["binary_sha256"]
+                      and iendpoint.get("loopback_only") is True
+                      and iendpoint.get("upstream_connections") == 0,
+                      {"root": interface.get("root"), "uv": iuv.get("sha256")},
+                  )
+                  for name in ("network", "offline"):
+                      profile = profiles.get(name) if isinstance(profiles.get(name), dict) else {}
+                      path = Path(profile.get("path") or "")
+                      report.check(
+                          f"{name} seatbelt profile is a regular file with the recorded digest",
+                          str(path).startswith(str(root) + "/")
+                          and regular_non_symlink(path)
+                          and sha256_file(path) == profile.get("sha256"),
+                          {"path": str(path)},
+                      )
+
+              index = report.json_at(evidence / "index-final.json", "fixture index snapshot")
+              if index is not None:
+                  requests = index.get("requests") if isinstance(index.get("requests"), list) else []
+                  denied = index.get("denied") if isinstance(index.get("denied"), list) else []
+                  hosts = {entry.get("host") for entry in requests if isinstance(entry, dict)}
+                  report.check(
+                      "fixture index bound only to 127.0.0.1 and made zero upstream connections",
+                      index.get("bind") == "127.0.0.1" and index.get("upstream_connections") == 0,
+                      {"bind": index.get("bind"), "upstream": index.get("upstream_connections")},
+                  )
+                  report.check(
+                      "every recorded index request targeted the two fixture hosts",
+                      bool(requests) and hosts <= FIXTURE_HOSTS and index.get("request_count") == len(requests),
+                      {"hosts": sorted(h for h in hosts if h), "request_count": index.get("request_count")},
+                  )
+                  report.check(
+                      "no allowed fixture host was denied by the proxy",
+                      all((entry or {}).get("host") not in FIXTURE_HOSTS for entry in denied),
+                      denied[:5],
+                  )
+              return observed, observed_base
+
+
+          VERIFIER
+
+      - name: Complete the M14 verifier and record the toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat >> "$RUNNER_TEMP/verify_m14.py" <<'VERIFIER'
+          def check_packaged_grants(report, registry):
+              document = report.json_at(registry, "packaged registry")
+              detectors = document.get("detectors") if isinstance(document, dict) else None
+              homebrew = ["homebrewFormulaUpdate", "homebrewFormulaUninstall"]
+              uv = ["uvToolUpdate", "uvToolUninstall"]
+              expected_grants = {
+                  "aider": homebrew + uv,
+                  "hermes": homebrew + uv,
+                  "codex": ["npmUpdate", "npmUninstall"],
+                  "goose": homebrew,
+                  "kiro-cli": ["homebrewCaskUpdate", "homebrewCaskUninstall"],
+              }
+              grants = {}
+              if isinstance(detectors, list) and len(detectors) == 14:
+                  for entry in detectors:
+                      if not isinstance(entry, dict) or not isinstance(entry.get("id"), str) or entry["id"] in grants:
+                          break
+                      grants[entry["id"]] = entry.get("acceptedOperations", [])
+              report.check(
+                  "packaged registry carries exactly the accepted per-tool grants",
+                  len(grants) == 14 and {key: value for key, value in grants.items() if value != []} == expected_grants,
+                  grants,
+              )
+
+
+          def tools_installed(tool, package, version):
+              return (
+                  tool.get("package") == package
+                  and tool.get("installed_version") == version
+                  and isinstance(tool.get("managed_shims"), list)
+                  and len(tool["managed_shims"]) >= 1
+              )
+
+
+          def check_host(report, root, base_realpath):
+              host = report.json_at(Path(root) / "evidence" / "integrated-report.json", "host report")
+              if host is None:
+                  return {}
+              checks = host.get("checks") if isinstance(host.get("checks"), list) else []
+              by_name = {}
+              for check in checks:
+                  if isinstance(check, dict):
+                      by_name.setdefault(check.get("name"), []).append(check)
+              count = host.get("check_count")
+              report.check(
+                  f"host passed at least {HOST_CHECK_FLOOR} checks with no failure",
+                  host.get("failed") is False
+                  and isinstance(count, int)
+                  and count >= HOST_CHECK_FLOOR
+                  and len(checks) == count
+                  and all(isinstance(case, dict) and case.get("ok") is True for case in checks),
+                  {"failed": host.get("failed"), "count": count},
+              )
+              report.check(
+                  "host recorded its guarded steps",
+                  isinstance(host.get("step_count"), int) and host.get("step_count") > 0,
+                  host.get("step_count"),
+              )
+
+              for required in (
+                  "endpoint is the loopback fixture proxy with zero upstream connections",
+                  "pinned real uv is the staged binary inside the owned root",
+              ):
+                  found = by_name.get(required)
+                  report.check(f"host check present and passing: {required}", bool(found) and all(c.get("ok") is True for c in found),
+                               found or "missing")
+
+              launchers = [c for c in checks if isinstance(c, dict) and GUARDED_RE.match(str(c.get("name") or ""))]
+              report.check("exactly four guarded mutation launches were recorded", len(launchers) == 4,
+                           [c.get("name") for c in launchers])
+              seen = set()
+              for check in launchers:
+                  match = GUARDED_RE.match(check.get("name") or "")
+                  tool_id, kind_text = match.group(1), match.group(2)
+                  kind = "upgrade" if kind_text.startswith("upgrade") else "uninstall"
+                  seen.add((tool_id, kind))
+                  detail = check.get("detail") if isinstance(check.get("detail"), dict) else {}
+                  package = TOOLS[tool_id][0]
+                  if kind == "upgrade":
+                      expected_argv = [
+                          "tool", "upgrade", "--no-config", "--no-progress", "--no-python-downloads",
+                          "--python", base_realpath, package,
+                      ]
+                      expected_profile = "seatbelt-network.sb"
+                  else:
+                      expected_argv = ["tool", "uninstall", "--no-progress", package]
+                      expected_profile = "seatbelt-offline.sb"
+                  environment = detail.get("coreEnvironment") if isinstance(detail.get("coreEnvironment"), dict) else {}
+                  transport = detail.get("boundaryTransport") if isinstance(detail.get("boundaryTransport"), dict) else {}
+                  report.check(
+                      f"{tool_id} {kind} launched once with the frozen argv, environment and profile",
+                      check.get("ok") is True
+                      and detail.get("launched") is True
+                      and detail.get("timedOut") is False
+                      and detail.get("exitStatus") == 0
+                      and detail.get("argv") == expected_argv
+                      and detail.get("timeout") == (60 if kind == "uninstall" else 180)
+                      and (environment.get("UV_OFFLINE") == "1" if kind == "uninstall" else "UV_OFFLINE" not in environment)
+                      and transport.get("profile") == str(Path(root) / expected_profile),
+                      {"argv": detail.get("argv"), "exit": detail.get("exitStatus"), "profile": transport.get("profile")},
+                  )
+              report.check(
+                  "the four mutations are exactly one Update and one Uninstall per fixture tool",
+                  seen == {(tool_id, kind) for tool_id in TOOLS for kind in ("upgrade", "uninstall")},
+                  sorted(seen),
+              )
+
+              outcomes = [
+                  c for c in checks
+                  if isinstance(c, dict) and re.match(
+                      r"^(aider|hermes) confirmed (Update Succeeded with exit 0 and a newer installed version|"
+                      r"Uninstall Succeeded, exit 0, environment absent, all shims gone)$",
+                      str(c.get("name") or ""),
+                  )
+              ]
+              report.check("exactly four successful per-tool mutation outcomes were recorded", len(outcomes) == 4,
+                           [c.get("name") for c in outcomes])
+              outcome_versions = {}
+              for check in outcomes:
+                  detail = check.get("detail") if isinstance(check.get("detail"), dict) else {}
+                  name = check.get("name") or ""
+                  tool_id = name.split(" ", 1)[0]
+                  kind = "update" if "Update" in name else "uninstall"
+                  ok = check.get("ok") is True and detail.get("state") == "succeeded" and detail.get("exitStatus") == 0
+                  if kind == "update":
+                      ok = ok and detail.get("afterVersion") == TOOLS[tool_id][2]
+                      outcome_versions[f"{tool_id}-{kind}"] = detail.get("afterVersion")
+                  report.check(
+                      f"{tool_id} {kind} outcome is a real exit-0 success"
+                      + (f" to {TOOLS[tool_id][2]}" if kind == "update" else " with no shim or environment left"),
+                      ok,
+                      detail,
+                  )
+              report.check(
+                  "the observed update outcomes advance to the fixture's compatible releases",
+                  outcome_versions.get("aider-update") == TOOLS["aider"][2]
+                  and outcome_versions.get("hermes-update") == TOOLS["hermes"][2],
+                  outcome_versions,
+              )
+              return {"check_count": count, "failed": host.get("failed"), "mutations": [c.get("name") for c in outcomes]}
+
+
+          def main(argv):
+              if len(argv) < 7:
+                  print(__doc__.strip(), file=sys.stderr)
+                  return 2
+              receipts = Path(argv[1])
+              root = argv[2] if argv[2] not in ("", "-") else ""
+              products = argv[3] if argv[3] not in ("", "-") else ""
+              artifact = argv[4] if argv[4] not in ("", "-") else ""
+              base_python = argv[5] if argv[5] not in ("", "-") else ""
+              registry = argv[6] if argv[6] not in ("", "-") else ""
+              host_bin = argv[7] if len(argv) > 7 and argv[7] not in ("", "-") else ""
+
+              receipts.mkdir(parents=True, exist_ok=True)
+              report = Report(receipts)
+              exits = check_gates(report)
+
+              report.check(
+                  "runner is the arm64 host the pinned uv artifact supports",
+                  platform.machine() == "arm64",
+                  {"machine": platform.machine()},
+              )
+              report.check(
+                  "fixture root is a short physical per-user Darwin temporary path",
+                  bool(root)
+                  and root.startswith("/private/var/folders/")
+                  and len(root.encode()) <= MAX_ROOT_BYTES
+                  and Path(root).is_dir()
+                  and str(Path(root).resolve()) == root,
+                  {"root": root, "bytes": len(root.encode())},
+              )
+
+              layout_text = report.text_at(receipts / "products-layout.txt", "measured products layout") or ""
+              layout_marker = ""
+              for line in layout_text.splitlines():
+                  if line.startswith("layout: "):
+                      layout_marker = line.split(": ", 1)[1].strip()
+              report.check(
+                  "the Swift products layout was measured and is a supported shape",
+                  layout_marker in ("swiftbuild-flat", "swiftpm-per-file"),
+                  {"layout": layout_marker},
+              )
+              registry_is_packaged = (
+                  bool(products) and bool(registry) and regular_non_symlink(registry)
+                  and Path(products) in Path(registry).resolve().parents
+              )
+              report.check(
+                  "the shipping CLI and packaged registry are real files from that layout",
+                  registry_is_packaged and regular_non_symlink(Path(products) / "agent-lens"),
+                  {"products": products, "registry": registry},
+              )
+              if registry_is_packaged:
+                  check_packaged_grants(report, registry)
+              link_inputs = []
+              try:
+                  link_inputs = [
+                      line.strip() for line in (receipts / "link-inputs.txt").read_text().splitlines() if line.strip()
+                  ]
+              except Exception:  # noqa: BLE001
+                  pass
+              report.check(
+                  "the headless driver was linked from this checkout's collected module objects",
+                  len(link_inputs) >= 2 and all(Path(item).is_file() for item in link_inputs),
+                  link_inputs[:5],
+              )
+              report.check(
+                  "the headless driver binary exists as a physical executable",
+                  bool(host_bin) and regular_non_symlink(host_bin) and bool(Path(host_bin).stat().st_mode & 0o111),
+                  {"host_bin": host_bin},
+              )
+
+              provisioning_uv = check_provisioning(report, artifact) if artifact else {}
+              if not artifact:
+                  report.check("pinned uv artifact directory was provided", False)
+              observed_uv = {}
+              observed_base = {}
+              if root:
+                  observed_uv, observed_base = check_fixture(report, root, base_python)
+              else:
+                  report.check("fixture root was provided", False)
+              # The executed build wins over the provisioning record; provisioning fills archive facts.
+              merged_uv = dict(provisioning_uv)
+              merged_uv.update({key: value for key, value in observed_uv.items() if value})
+
+              host_block = {}
+              realpath = observed_base.get("realpath")
+              if root and realpath:
+                  host_block = check_host(report, root, realpath)
+              elif root:
+                  report.check("fixture recorded the base interpreter realpath needed to bind mutations", False)
+
+              verification_exit = 0 if not report.problems else 1
+              metrics = {
+                  "kind": "agent-lens-m14-hosted-headless-gate",
+                  "schema_version": 1,
+                  "verified_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                  "runner": {"machine": platform.machine(), "system": platform.platform()},
+                  "runner_arch_required": "arm64",
+                  "pinned_uv": PIN,
+                  "observed_uv": merged_uv,
+                  "observed_base_python": observed_base,
+                  "producer_exits": exits,
+                  "fixture_floor": FIXTURE_CHECK_FLOOR,
+                  "host_floor": HOST_CHECK_FLOOR,
+                  "host": host_block,
+                  "checks_passed": report.passes,
+                  "problems": report.problems,
+                  "verification_exit": verification_exit,
+              }
+              (receipts / "m14-acceptance.metrics.json").write_text(json.dumps(metrics, indent=2) + "\n")
+
+              copies = {
+                  "m14-uv-provenance.json": Path(artifact) / "provenance.json" if artifact else None,
+                  "m14-fixture-summary.json": Path(root) / "evidence" / "summary.json" if root else None,
+                  "m14-fixture-report.json": Path(root) / "evidence" / "report.json" if root else None,
+                  "m14-integrated-setup.json": Path(root) / "evidence" / "integrated-setup.json" if root else None,
+                  "m14-host-report.json": Path(root) / "evidence" / "integrated-report.json" if root else None,
+                  "m14-interface.json": Path(root) / "evidence" / "interface.json" if root else None,
+                  "m14-host-session.json": Path(root) / "evidence" / "host-session.json" if root else None,
+                  "m14-index-final.json": Path(root) / "evidence" / "index-final.json" if root else None,
+              }
+              retained = []
+              for name, source in copies.items():
+                  if source is not None and source.is_file():
+                      shutil.copyfile(str(source), str(receipts / name))
+                      retained.append(name)
+              metrics["retained_evidence"] = retained
+              (receipts / "m14-acceptance.metrics.json").write_text(json.dumps(metrics, indent=2) + "\n")
+
+              lines = [
+                  "M14-H hosted real-uv headless acceptance verification",
+                  f"checks_passed: {report.passes}",
+                  f"problems: {len(report.problems)}",
+                  f"verification_exit: {verification_exit}",
+                  f"fixture_floor: {FIXTURE_CHECK_FLOOR}  host_floor: {HOST_CHECK_FLOOR}",
+                  f"producer_exits: {json.dumps(exits, sort_keys=True)}",
+                  f"observed_uv: {json.dumps(metrics['observed_uv'], sort_keys=True)}",
+                  f"observed_base_python: {json.dumps(observed_base, sort_keys=True)}",
+                  f"host: {json.dumps(host_block, sort_keys=True)}",
+                  "retained_evidence: " + ", ".join(retained),
+              ]
+              for problem in report.problems:
+                  lines.append(f"verification: FAIL: {problem}")
+              if not report.problems:
+                  lines.append("verification: OK (pinned uv, loopback-only fixture, four mutations, zero upstream)")
+              text = "\n".join(lines) + "\n"
+              (receipts / "m14-verification.txt").write_text(text)
+              print(text, end="")
+              return verification_exit
+
+
+          if __name__ == "__main__":
+              sys.exit(main(sys.argv))
+          VERIFIER
+          chmod +x "$RUNNER_TEMP/verify_m14.py"
+
+          {
+            echo "github_repository: $GITHUB_REPOSITORY"
+            echo "github_ref: $GITHUB_REF"
+            echo "github_sha: $GITHUB_SHA"
+            echo "github_event_name: $GITHUB_EVENT_NAME"
+            echo "runner_image: ${ImageOS:-unset}"
+            echo "runner_image_version: ${ImageVersion:-unset}"
+            echo "runner_arch: $(uname -m)"
+            echo "runner_os: $(uname -s)"
+            echo "sw_vers:"; sw_vers
+            echo "DEVELOPER_DIR: $DEVELOPER_DIR"
+            echo "xcodebuild -version:"; xcodebuild -version
+            echo "xcrun --find swift: $(xcrun --find swift)"
+            echo "xcrun swift --version:"; xcrun swift --version
+            echo "sandbox-exec: $(ls -ld /usr/bin/sandbox-exec 2>&1)"
+            echo "openssl: $(/usr/bin/openssl version 2>&1)"
+            echo "system python3: $(python3 --version 2>&1)"
+            echo "getconf DARWIN_USER_TEMP_DIR: $(getconf DARWIN_USER_TEMP_DIR)"
+          } > "$RECEIPTS/runner-and-toolchain.txt"
+          cat "$RECEIPTS/runner-and-toolchain.txt"
+
+          # Narrow pinned-action inventory: the exact SHAs used above, with their declared releases.
+          python3 - "$RECEIPTS/action-pins.json" <<'PINS'
+          import json
+          import sys
+          pins = {
+              "checkout": {"uses": "actions/checkout", "ref": "v5.1.0",
+                           "sha": "fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"},
+              "upload-artifact": {"uses": "actions/upload-artifact", "ref": "v4.6.2",
+                                  "sha": "ea165f8d65b6e75b540449e92b4886f43607fa02"},
+          }
+          with open(sys.argv[1], "w") as handle:
+              json.dump({"pinned_actions": pins}, handle, indent=2)
+              handle.write("\n")
+          PINS
+          cat "$RECEIPTS/action-pins.json"
+
+      - name: Select a supported hosted base Python (fail closed)
+        shell: bash
+        run: |
+          set -uo pipefail
+          record="$RECEIPTS/base-python-candidates.txt"
+          : > "$record"
+          supported_python() {
+            candidate="$1"
+            [ -x "$candidate" ] || return 1
+            "$candidate" -c 'import sys; raise SystemExit(0 if (3, 10) <= sys.version_info[:2] < (3, 99) else 1)' \
+              >/dev/null 2>&1 || return 1
+            "$candidate" -c 'import venv, ensurepip, ssl, hashlib, json' >/dev/null 2>&1 || return 1
+          }
+          chosen=""
+          for name in python3.15 python3.14 python3.13 python3.12 python3.11 python3.10 python3; do
+            path="$(command -v "$name" 2>/dev/null || true)"
+            [ -n "$path" ] || continue
+            version="$("$path" --version 2>&1 || true)"
+            ok=no
+            if supported_python "$path"; then ok=yes; fi
+            printf '%s\t%s\t%s\tsupported=%s\n' "PATH:$name" "$path" "$version" "$ok" >> "$record"
+            if [ "$ok" = yes ] && [ -z "$chosen" ]; then chosen="$path"; fi
+          done
+          if [ -z "$chosen" ]; then
+            for path in /opt/homebrew/bin/python3.15 /opt/homebrew/bin/python3.14 \
+                        /opt/homebrew/bin/python3.13 /opt/homebrew/bin/python3.12 \
+                        /opt/homebrew/bin/python3.11 /opt/homebrew/bin/python3.10 \
+                        /usr/local/bin/python3; do
+              [ -x "$path" ] || continue
+              version="$("$path" --version 2>&1 || true)"
+              ok=no
+              if supported_python "$path"; then ok=yes; fi
+              printf '%s\t%s\t%s\tsupported=%s\n' fallback "$path" "$version" "$ok" >> "$record"
+              if [ "$ok" = yes ]; then chosen="$path"; break; fi
+            done
+          fi
+          if [ -z "$chosen" ]; then
+            cat "$record"
+            echo "::error::no hosted Python 3.10-3.98 interpreter with venv/ensurepip/ssl was found; the real-uv gate cannot run and must not be skipped"
+            exit 1
+          fi
+          "$chosen" -c 'import platform, sys; print("selected:", sys.executable, sys.version.split()[0], platform.machine())' >> "$record"
+          echo "M14_BASE_PYTHON=$chosen" >> "$GITHUB_ENV"
+          cat "$record"
+          echo "selected_base_python=$chosen"
+
+      - name: Choose the short physical per-user Darwin temp root and artifact destination
+        shell: bash
+        run: |
+          set -euo pipefail
+          parent="$(cd "$(getconf DARWIN_USER_TEMP_DIR)" && pwd -P)"
+          case "$parent" in
+            /private/var/folders/*/T) ;;
+            *) echo "::error::unexpected Darwin temporary directory: $parent"; exit 1 ;;
+          esac
+          token="$(python3 -c 'import secrets; print(secrets.token_hex(4))')"
+          root="$parent/al-m14h-$token"
+          artifact="$parent/al-m14h-uv-$token"
+          if [ -e "$root" ] || [ -L "$root" ] || [ -e "$artifact" ] || [ -L "$artifact" ]; then
+            echo "::error::generated fixture paths already exist: $root / $artifact"
+            exit 1
+          fi
+          root_bytes="$(printf '%s' "$root" | wc -c | tr -d ' ')"
+          if [ "$root_bytes" -gt 89 ]; then
+            echo "::error::fixture root is $root_bytes bytes; uv 0.13.10 needs 89 or fewer for a direct launcher: $root"
+            exit 1
+          fi
+          {
+            echo "root: $root"
+            echo "root_bytes: $root_bytes"
+            echo "artifact_directory: $artifact"
+            echo "temp_parent: $parent"
+          } > "$RECEIPTS/root.txt"
+          cat "$RECEIPTS/root.txt"
+          {
+            echo "M14_ROOT=$root"
+            echo "M14_ARTIFACT=$artifact"
+          } >> "$GITHUB_ENV"
+
+      - name: Provision the pinned official uv 0.13.10 artifact (the only networked step)
+        shell: bash
+        run: |
+          set -uo pipefail
+          # Provisioning and execution are separate. `--download` refuses an existing destination
+          # before any network access, fetches only the pinned official release URL and its official
+          # checksum, verifies the archive and extracted binary, and records provenance. The fixture
+          # run below re-verifies those bytes and never executes the artifact-directory copy.
+          "$RUNNER_TEMP/record_gate.sh" uv-provision \
+            python3 Tests/Fixtures/M14/python_acceptance.py \
+            --provision "$M14_ARTIFACT" --download
+
+      - name: Build package products and measure the hosted products layout
+        shell: bash
+        run: |
+          set -uo pipefail
+          "$RUNNER_TEMP/record_gate.sh" m14-products swift build --scratch-path "$M14_SCRATCH"
+          products_exit=$?
+          if [ "$products_exit" -ne 0 ]; then exit "$products_exit"; fi
+          M14_BIN="$(cd "$(swift build --scratch-path "$M14_SCRATCH" --show-bin-path)" && pwd -P)"
+          if [ ! -d "$M14_BIN" ]; then
+            echo "::error::SwiftPM reported a bin path that does not exist"
+            exit 1
+          fi
+          # Two real layouts must both work: the Swift Build backend emits one flat object per module,
+          # while Xcode's native SwiftPM emits per-file objects in <Module>.build plus Modules/.
+          # The hosted gate measures which one this runner produced instead of assuming either.
+          : > "$RECEIPTS/link-inputs.txt"
+          if [ -f "$M14_BIN/AgentLensCore.o" ] && [ -f "$M14_BIN/AgentLensAppSupport.o" ]; then
+            layout="swiftbuild-flat"
+            printf '%s\n%s\n' "$M14_BIN/AgentLensCore.o" "$M14_BIN/AgentLensAppSupport.o" \
+              >> "$RECEIPTS/link-inputs.txt"
+          elif [ -d "$M14_BIN/AgentLensCore.build" ] && [ -d "$M14_BIN/AgentLensAppSupport.build" ]; then
+            layout="swiftpm-per-file"
+            find "$M14_BIN/AgentLensCore.build" "$M14_BIN/AgentLensAppSupport.build" \
+              -maxdepth 1 -type f -name '*.o' | sort >> "$RECEIPTS/link-inputs.txt"
+          else
+            echo "::error::unrecognised Swift products layout under $M14_BIN"
+            ls -la "$M14_BIN"
+            exit 1
+          fi
+          if [ ! -s "$RECEIPTS/link-inputs.txt" ]; then
+            echo "::error::no module objects were found for the headless driver link"
+            exit 1
+          fi
+          bundle="$M14_BIN/AgentLens_AgentLensCore.bundle"
+          if [ -f "$bundle/Contents/Resources/DefaultDetectors.json" ]; then
+            registry="$bundle/Contents/Resources/DefaultDetectors.json"
+            registry_layout="bundle-contents-resources"
+          elif [ -f "$bundle/DefaultDetectors.json" ]; then
+            registry="$bundle/DefaultDetectors.json"
+            registry_layout="bundle-flat"
+          else
+            echo "::error::the packaged DefaultDetectors.json was not found in $bundle"
+            find "$M14_BIN" -maxdepth 4 -name DefaultDetectors.json
+            exit 1
+          fi
+          cli="$M14_BIN/agent-lens"
+          if [ ! -x "$cli" ]; then
+            echo "::error::the shipping agent-lens executable is missing from $M14_BIN"
+            exit 1
+          fi
+          {
+            echo "bin_path: $M14_BIN"
+            echo "layout: $layout"
+            echo "link_input_count: $(wc -l < "$RECEIPTS/link-inputs.txt" | tr -d ' ')"
+            echo "cli: $cli"
+            echo "registry: $registry"
+            echo "registry_layout: $registry_layout"
+            if [ -d "$M14_BIN/Modules" ]; then
+              echo "module_include: $M14_BIN/Modules"
+            else
+              echo "module_include: $M14_BIN"
+            fi
+            echo "products:"
+            ls -la "$M14_BIN"
+            echo "link inputs:"
+            cat "$RECEIPTS/link-inputs.txt"
+          } > "$RECEIPTS/products-layout.txt"
+          cat "$RECEIPTS/products-layout.txt"
+          {
+            echo "M14_PRODUCTS=$M14_BIN"
+            echo "M14_CLI=$cli"
+            echo "M14_REGISTRY=$registry"
+          } >> "$GITHUB_ENV"
+
+      - name: Compile the accepted G headless driver from this checkout
+        shell: bash
+        run: |
+          set -uo pipefail
+          mkdir -p "$RUNNER_TEMP/m14-bin"
+          host_bin="$RUNNER_TEMP/m14-bin/PythonAcceptanceHost"
+          includes=(-I "$M14_PRODUCTS")
+          if [ -d "$M14_PRODUCTS/Modules" ]; then includes+=(-I "$M14_PRODUCTS/Modules"); fi
+          objects=()
+          while IFS= read -r object; do objects+=("$object"); done < "$RECEIPTS/link-inputs.txt"
+          # No workstation-only macro flags: the same one-file compile the accepted G walkthrough
+          # records, linked against the module objects this checkout just built.
+          "$RUNNER_TEMP/record_gate.sh" m14-headless-driver \
+            xcrun swiftc -parse-as-library -O "${includes[@]}" \
+            Tests/Fixtures/M14/PythonAcceptanceHost.swift \
+            "${objects[@]}" \
+            -o "$host_bin"
+          status=$?
+          if [ "$status" -ne 0 ]; then exit "$status"; fi
+          chmod +x "$host_bin"
+          echo "M14_HOST_BIN=$host_bin" >> "$GITHUB_ENV"
+
+      - name: Run the hosted real-uv headless acceptance (finite and supervised)
+        shell: bash
+        run: |
+          # GitHub's bash invocation adds -e; producers are expected to fail sometimes and their
+          # exact statuses must still become receipts, so errexit is disabled here on purpose.
+          set +e
+          set -uo pipefail
+          fixture_pid=""
+          cleanup() {
+            rc=$?
+            if [ -n "${M14_ROOT:-}" ] && [ -d "$M14_ROOT/host" ]; then
+              : > "$M14_ROOT/host/stop" 2>/dev/null || true
+            fi
+            if [ -n "$fixture_pid" ] && kill -0 "$fixture_pid" 2>/dev/null; then
+              for _ in $(seq 1 20); do kill -0 "$fixture_pid" 2>/dev/null || break; sleep 1; done
+              if kill -0 "$fixture_pid" 2>/dev/null; then
+                kill -TERM "$fixture_pid" 2>/dev/null || true
+                sleep 2
+                kill -KILL "$fixture_pid" 2>/dev/null || true
+              fi
+              wait "$fixture_pid" 2>/dev/null || true
+            fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
+
+          # A finite fixture session: the harness has its own 900 s session deadline, the stop file is
+          # written on every path, and both the readiness wait and the host run are additionally
+          # bounded here so a hung server can never become an implicit pass.
+          fixture_start="$(date +%s)"
+          fixture_argv=(python3 Tests/Fixtures/M14/python_acceptance.py
+            --root "$M14_ROOT" --artifact-dir "$M14_ARTIFACT" --integrated
+            --cli "$M14_PRODUCTS/agent-lens" --base-python "$M14_BASE_PYTHON"
+            --session-timeout 900)
+          "${fixture_argv[@]}" > "$RECEIPTS/m14-fixture.stdout" 2> "$RECEIPTS/m14-fixture.stderr" &
+          fixture_pid=$!
+          ready=0
+          for _ in $(seq 1 300); do
+            if [ -f "$M14_ROOT/host/session.json" ]; then ready=1; break; fi
+            if ! kill -0 "$fixture_pid" 2>/dev/null; then break; fi
+            sleep 1
+          done
+
+          host_start="$(date +%s)"
+          host_exit=125
+          host_argv=("$M14_HOST_BIN" --integrated
+            --session "$M14_ROOT/host/session.json"
+            --registry "$M14_REGISTRY"
+            --report "$M14_ROOT/evidence/integrated-report.json"
+            --service-config "$M14_ROOT/host/service-config.json"
+            --app-entry "$M14_ROOT/host/StagedMain.swift"
+            --app-source Sources/AgentLensApp/AgentLensApp.swift)
+          if [ "$ready" -eq 1 ]; then
+            "${host_argv[@]}" > "$RECEIPTS/m14-host.stdout" 2> "$RECEIPTS/m14-host.stderr" &
+            host_pid=$!
+            for _ in $(seq 1 480); do kill -0 "$host_pid" 2>/dev/null || break; sleep 1; done
+            if kill -0 "$host_pid" 2>/dev/null; then
+              kill -TERM "$host_pid" 2>/dev/null || true
+              sleep 2
+              kill -KILL "$host_pid" 2>/dev/null || true
+              wait "$host_pid" 2>/dev/null || true
+              host_exit=124
+            else
+              wait "$host_pid"
+              host_exit=$?
+            fi
+          else
+            echo "::error::the fixture never published host/session.json; the host was not launched"
+          fi
+
+          # Always write the stop file and wait for the fixture to finalize retained evidence.
+          if [ -d "$M14_ROOT/host" ]; then : > "$M14_ROOT/host/stop"; fi
+          for _ in $(seq 1 180); do kill -0 "$fixture_pid" 2>/dev/null || break; sleep 1; done
+          fixture_exit=124
+          if kill -0 "$fixture_pid" 2>/dev/null; then
+            kill -TERM "$fixture_pid" 2>/dev/null || true
+            sleep 2
+            kill -KILL "$fixture_pid" 2>/dev/null || true
+            wait "$fixture_pid" 2>/dev/null || true
+            fixture_exit=124
+          else
+            wait "$fixture_pid"
+            fixture_exit=$?
+          fi
+          fixture_pid=""
+
+          write_receipt() {
+            gate="$1"; shift
+            started="$1"; shift
+            status="$1"; shift
+            elapsed="$(python3 -c 'import sys; print("%.3f" % (int(sys.argv[1]) - int(sys.argv[2])))' "$(date +%s)" "$started")"
+            argv_json="$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "$@")"
+            {
+              echo "gate: $gate"
+              echo "argv: $argv_json"
+              echo "cwd: $(pwd)"
+              echo "started_epoch: $started"
+              echo "elapsed_seconds: $elapsed"
+              echo "producer_exit: $status"
+            } > "$RECEIPTS/$gate.command.txt"
+          }
+          write_receipt m14-fixture "$fixture_start" "$fixture_exit" "${fixture_argv[@]}"
+          write_receipt m14-host "$host_start" "$host_exit" "${host_argv[@]}"
+
+          echo "===== m14-fixture stdout (tail) ====="; tail -40 "$RECEIPTS/m14-fixture.stdout"
+          echo "===== m14-fixture stderr (tail) ====="; tail -40 "$RECEIPTS/m14-fixture.stderr"
+          echo "===== m14-host stdout (tail) ====="; tail -60 "$RECEIPTS/m14-host.stdout"
+          echo "===== m14-host stderr (tail) ====="; tail -60 "$RECEIPTS/m14-host.stderr"
+          echo "fixture_exit=$fixture_exit host_exit=$host_exit root=$M14_ROOT"
+
+          if [ "$fixture_exit" -ne 0 ]; then
+            echo "::error::real-uv fixture producer exited $fixture_exit"
+            exit "$fixture_exit"
+          fi
+          if [ "$host_exit" -ne 0 ]; then
+            echo "::error::integrated host producer exited $host_exit"
+            exit "$host_exit"
+          fi
+          exit 0
+
+      - name: Verify M14 headless evidence (fail closed, always runs)
+        if: always()
+        shell: bash
+        env:
+          RECEIPTS: ${{ runner.temp }}/m14-receipts
+        run: |
+          # Verification must write its exit receipt even when it fails.
+          set +e
+          set -uo pipefail
+          mkdir -p "$RECEIPTS"
+          started="$(date +%s)"
+          values=("$RECEIPTS" "${M14_ROOT:--}" "${M14_PRODUCTS:--}" "${M14_ARTIFACT:--}"
+                  "${M14_BASE_PYTHON:--}" "${M14_REGISTRY:--}" "${M14_HOST_BIN:--}")
+          argv_json="$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "${values[@]}")"
+          python3 "$RUNNER_TEMP/verify_m14.py" "${values[@]}" 2>&1 | tee "$RECEIPTS/m14-verification.stdout"
+          status=${PIPESTATUS[0]}
+          elapsed="$(python3 -c 'import sys; print("%.3f" % (int(sys.argv[1]) - int(sys.argv[2])))' "$(date +%s)" "$started")"
+          {
+            echo "gate: m14-verification"
+            echo "argv: $argv_json"
+            echo "cwd: $(pwd)"
+            echo "started_epoch: $started"
+            echo "elapsed_seconds: $elapsed"
+            echo "producer_exit: $status"
+            echo "verification_exit: $status"
+          } > "$RECEIPTS/m14-verification.command.txt"
+          exit "$status"
+
+      - name: Upload M14 headless receipts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: m14-headless-receipts
+          if-no-files-found: warn
+          retention-days: 7
+          # Only these explicitly listed receipts: never the whole runner temp, shell environments,
+          # scratch products, fixture wheel trees or retained roots. Retained evidence copies are
+          # written by the verifier itself.
+          path: |
+            ${{ runner.temp }}/m14-receipts/runner-and-toolchain.txt
+            ${{ runner.temp }}/m14-receipts/action-pins.json
+            ${{ runner.temp }}/m14-receipts/base-python-candidates.txt
+            ${{ runner.temp }}/m14-receipts/root.txt
+            ${{ runner.temp }}/m14-receipts/products-layout.txt
+            ${{ runner.temp }}/m14-receipts/link-inputs.txt
+            ${{ runner.temp }}/m14-receipts/uv-provision.command.txt
+            ${{ runner.temp }}/m14-receipts/uv-provision.stdout
+            ${{ runner.temp }}/m14-receipts/uv-provision.stderr
+            ${{ runner.temp }}/m14-receipts/m14-products.command.txt
+            ${{ runner.temp }}/m14-receipts/m14-products.stdout
+            ${{ runner.temp }}/m14-receipts/m14-products.stderr
+            ${{ runner.temp }}/m14-receipts/m14-headless-driver.command.txt
+            ${{ runner.temp }}/m14-receipts/m14-headless-driver.stdout
+            ${{ runner.temp }}/m14-receipts/m14-headless-driver.stderr
+            ${{ runner.temp }}/m14-receipts/m14-fixture.command.txt
+            ${{ runner.temp }}/m14-receipts/m14-fixture.stdout
+            ${{ runner.temp }}/m14-receipts/m14-fixture.stderr
+            ${{ runner.temp }}/m14-receipts/m14-host.command.txt
+            ${{ runner.temp }}/m14-receipts/m14-host.stdout
+            ${{ runner.temp }}/m14-receipts/m14-host.stderr
+            ${{ runner.temp }}/m14-receipts/m14-verification.command.txt
+            ${{ runner.temp }}/m14-receipts/m14-verification.stdout
+            ${{ runner.temp }}/m14-receipts/m14-verification.txt
+            ${{ runner.temp }}/m14-receipts/m14-acceptance.metrics.json
+            ${{ runner.temp }}/m14-receipts/m14-uv-provenance.json
+            ${{ runner.temp }}/m14-receipts/m14-fixture-summary.json
+            ${{ runner.temp }}/m14-receipts/m14-fixture-report.json
+            ${{ runner.temp }}/m14-receipts/m14-integrated-setup.json
+            ${{ runner.temp }}/m14-receipts/m14-host-report.json
+            ${{ runner.temp }}/m14-receipts/m14-interface.json
+            ${{ runner.temp }}/m14-receipts/m14-host-session.json
+            ${{ runner.temp }}/m14-receipts/m14-index-final.json

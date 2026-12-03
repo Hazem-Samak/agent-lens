@@ -145,6 +145,28 @@ public struct MainWindow: View {
             )
             .interactiveDismissDisabled(model.isExecutingUpdate)
         }
+        .sheet(isPresented: uvToolUpdateSheetBinding(token: updateToken), onDismiss: {
+            dismissUpdate(presenting: updateToken)
+        }) {
+            let token = model.updatePresentationToken
+            UvToolUpdateOperationView(
+                preview: (model.updatePreview ?? model.updatePreparation?.preview)?.uvTool,
+                outcome: model.updateOutcome?.uvTool,
+                unavailable: model.updateUnavailableReason?.uvTool,
+                isExecuting: model.isExecutingUpdate,
+                isCancelling: model.isCancelling,
+                onConfirm: {
+                    confirmUpdate(presenting: token)
+                },
+                onCancel: {
+                    cancelUpdate(presenting: token)
+                },
+                onDismiss: {
+                    dismissUpdate(presenting: token)
+                }
+            )
+            .interactiveDismissDisabled(model.isExecutingUpdate)
+        }
         .sheet(isPresented: npmUninstallSheetBinding(token: uninstallToken), onDismiss: {
             dismissUninstall(presenting: uninstallToken)
         }) {
@@ -175,6 +197,28 @@ public struct MainWindow: View {
                 preview: (model.uninstallPreview ?? model.uninstallPreparation?.preview)?.homebrew,
                 outcome: model.uninstallOutcome?.homebrew,
                 unavailable: model.uninstallUnavailableReason?.homebrew,
+                isExecuting: model.isExecutingUninstall,
+                isCancelling: model.isCancelling,
+                onConfirm: {
+                    confirmUninstall(presenting: token)
+                },
+                onCancel: {
+                    cancelUninstall(presenting: token)
+                },
+                onDismiss: {
+                    dismissUninstall(presenting: token)
+                }
+            )
+            .interactiveDismissDisabled(model.isExecutingUninstall)
+        }
+        .sheet(isPresented: uvToolUninstallSheetBinding(token: uninstallToken), onDismiss: {
+            dismissUninstall(presenting: uninstallToken)
+        }) {
+            let token = model.uninstallPresentationToken
+            UvToolUninstallOperationView(
+                preview: (model.uninstallPreview ?? model.uninstallPreparation?.preview)?.uvTool,
+                outcome: model.uninstallOutcome?.uvTool,
+                unavailable: model.uninstallUnavailableReason?.uvTool,
                 isExecuting: model.isExecutingUninstall,
                 isCancelling: model.isCancelling,
                 onConfirm: {
@@ -642,6 +686,24 @@ public struct MainWindow: View {
     private func homebrewUninstallSheetBinding(token: OperationPresentationToken?) -> Binding<Bool> {
         Binding(
             get: { model.isHomebrewUninstallSheetPresented },
+            set: { presented in
+                if !presented, let token { model.dismissUninstall(presenting: token) }
+            }
+        )
+    }
+
+    private func uvToolUpdateSheetBinding(token: OperationPresentationToken?) -> Binding<Bool> {
+        Binding(
+            get: { model.isUvToolUpdateSheetPresented },
+            set: { presented in
+                if !presented, let token { model.dismissUpdate(presenting: token) }
+            }
+        )
+    }
+
+    private func uvToolUninstallSheetBinding(token: OperationPresentationToken?) -> Binding<Bool> {
+        Binding(
+            get: { model.isUvToolUninstallSheetPresented },
             set: { presented in
                 if !presented, let token { model.dismissUninstall(presenting: token) }
             }

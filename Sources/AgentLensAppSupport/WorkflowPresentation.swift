@@ -156,14 +156,17 @@ public struct ManagementPresentation: Equatable, Sendable {
         case prepareNpmUpdate
         case prepareFormulaUpdate
         case prepareCaskUpdate
+        case prepareUvToolUpdate
         case unavailable(String)
         case hidden
 
         /// True only for the actionable prepare shapes. The menu bar uses this instead of naming
-        /// one manager, so a promoted Homebrew operation keeps the accepted shortcut wiring.
+        /// one manager, so a promoted Homebrew or uv tool operation keeps the accepted shortcut
+        /// wiring.
         public var isPrepare: Bool {
             switch self {
-            case .prepareNpmUpdate, .prepareFormulaUpdate, .prepareCaskUpdate:
+            case .prepareNpmUpdate, .prepareFormulaUpdate, .prepareCaskUpdate,
+                 .prepareUvToolUpdate:
                 return true
             case .unavailable, .hidden:
                 return false
@@ -175,13 +178,15 @@ public struct ManagementPresentation: Equatable, Sendable {
         case prepareNpmUninstall
         case prepareFormulaUninstall
         case prepareCaskUninstall
+        case prepareUvToolUninstall
         case unavailable(String)
         case needsVerification(String)
         case hidden
 
         public var isPrepare: Bool {
             switch self {
-            case .prepareNpmUninstall, .prepareFormulaUninstall, .prepareCaskUninstall:
+            case .prepareNpmUninstall, .prepareFormulaUninstall, .prepareCaskUninstall,
+                 .prepareUvToolUninstall:
                 return true
             case .unavailable, .needsVerification, .hidden:
                 return false
@@ -205,6 +210,10 @@ public struct ManagementPresentation: Equatable, Sendable {
         "Verify Installation to enable Uninstall for this Homebrew formula."
     static let verifyToEnableCaskUninstall =
         "Verify Installation to enable Uninstall for this Homebrew cask."
+    static let verifyToEnableUvToolUpdate =
+        "Verify Installation to enable Update for this uv tool package."
+    static let verifyToEnableUvToolUninstall =
+        "Verify Installation to enable Uninstall for this uv tool package."
     static let standaloneLimit =
         "This copy is classified as standalone. Agent Lens does not delete standalone files."
 
@@ -214,6 +223,8 @@ public struct ManagementPresentation: Equatable, Sendable {
         let declaredNpm = definition.packages.contains { $0.manager == .npm }
         let declaredFormula = definition.packages.contains { $0.manager == .homebrewFormula }
         let declaredCask = definition.packages.contains { $0.manager == .homebrewCask }
+        let declaredPip = definition.packages.contains { $0.manager == .pip }
+        let declaredUvTool = definition.packages.contains { $0.manager == .uvTool }
 
         // Update slot: the accepted npm predicate first (byte-identical), then the Homebrew result
         // only when its own manager-verified identity and observed selection agree with the
@@ -238,6 +249,25 @@ public struct ManagementPresentation: Equatable, Sendable {
                         HomebrewCaskUpdateUnavailableReason.operationNotAccepted.message
                     )
             }
+        } else if case .updateAvailable? = entry.updateStatus,
+                  Self.uvToolUpdateContext(entry) {
+            // A uv tool result is armed only on the exact sourced evidence, the published
+            // verification of that same selection and package, and the matching D-021 grant. An
+            // ungranted uv operation is a clear refusal; a granted one that is not yet verified is
+            // a verification hint, never a control that could launch on a stale claim.
+            if !accepted.contains(.uvToolUpdate) {
+                self.update = .unavailable(
+                    UvToolUpdateUnavailableReason.operationNotAccepted.message
+                )
+            } else if Self.verifiedUvToolUpdate(entry) {
+                self.update = .prepareUvToolUpdate
+            } else {
+                self.update = .unavailable(Self.verifyToEnableUvToolUpdate)
+            }
+        } else if case .updateAvailable? = entry.updateStatus,
+                  entry.update?.pythonContext != nil {
+            // A pip status is read-only diagnostics: it never offers an update action.
+            self.update = .hidden
         } else if case .updateAvailable? = entry.updateStatus {
             self.update = .unavailable(Self.newerVersionWithoutManagedUpdate)
         } else {
@@ -264,6 +294,11 @@ public struct ManagementPresentation: Equatable, Sendable {
             self.uninstall = Self.caskUninstall(
                 accepted: accepted.contains(.homebrewCaskUninstall)
             )
+        } else if installed, declaredUvTool {
+            // No exact uv proof yet: accepted or not, this is text, never an armed control.
+            self.uninstall = accepted.contains(.uvToolUninstall)
+                ? .needsVerification(Self.verifyToEnableUvToolUninstall)
+                : .unavailable(UvToolUninstallUnavailableReason.operationNotAccepted.message)
         } else {
             self.uninstall = .hidden
         }
@@ -284,8 +319,13 @@ public struct ManagementPresentation: Equatable, Sendable {
             // Homebrew's cask proof is the exact ownership observation, not the source heuristic: a
             // verified cask copy is Homebrew-owned, so it is never described as standalone-deletable.
             if entry.diagnostic.detectedTool.source == "standalone",
-               verifiedManager != .homebrewCask {
+               verifiedManager != .homebrewCask,
+               verifiedManager != .uvTool,
+               verifiedManager != .pip {
                 limits.append(Self.standaloneLimit)
+            }
+            if declaredPip, verifiedManager == nil || verifiedManager == .pip {
+                limits.append(Self.pipReadOnlyGuidance(entry: entry))
             }
         }
         self.otherLimits = limits
@@ -322,33 +362,109 @@ public struct ManagementPresentation: Equatable, Sendable {
         return Self.declares(.homebrewFormula, definition: entry.definition) ? .formula : nil
     }
 
-    /// The package manager this entry's own verification observation proves for the selection the
-    /// diagnostics publish right now, or nil when there is no exact proof.
+    /// The one read-only pip sentence, with the environment-kind guidance when the published
+    /// verification established it. A pip environment never gets a mutation control.
+    static func pipReadOnlyGuidance(entry: InventoryEntry) -> String {
+        let base = "pip environments are read-only diagnostics; no update or uninstall is available."
+        guard let installation = exactVerifiedInstallation(entry: entry),
+              installation.manager == .pip,
+              let environment = installation.pythonEnvironment
+        else { return base }
+        return "\(base) \(environment.environmentKind.label). "
+            + environment.environmentKind.guidance
+    }
+
+    /// The exact published verification for this entry's current selection and declared manager,
+    /// or nil. Both Python routes read this one predicate, so the offered control and the started
+    /// preparation always describe the same verified installation.
+    static func exactVerifiedInstallation(entry: InventoryEntry) -> VerifiedInstallation? {
+        guard let ownership = entry.ownership,
+              ownership.registryID == entry.registryID,
+              let installation = ownership.verifiedInstallation,
+              let selected = entry.diagnostic.observedSelectionPair,
+              installation.selection.entryPath == selected.entry,
+              installation.selection.canonicalTarget == selected.target,
+              declares(installation.manager, definition: entry.definition)
+        else { return nil }
+        if installation.manager == .uvTool,
+           installation.packageName != entry.definition.packages.first(where: {
+               $0.manager == .uvTool
+           })?.name {
+            return nil
+        }
+        return installation
+    }
+
+    /// Exact C evidence for a uv tool Update on this entry's current selection: one sourced
+    /// `.updateAvailable` result for THIS registry entry and selection, a `.uvTool` public-PyPI
+    /// context whose project is the declared uv package, and no contradictory npm, formula or cask
+    /// identity. Ownership is checked separately by `verifiedUvToolUpdate`.
+    static func uvToolUpdateContext(_ entry: InventoryEntry) -> Bool {
+        guard case .updateAvailable? = entry.updateStatus,
+              entry.installState != .notInstalled,
+              let update = entry.update,
+              update.registryID == entry.registryID,
+              update.provenance != .none,
+              update.npmPackage == nil,
+              update.formulaStem == nil,
+              update.fullFormulaName == nil,
+              update.caskToken == nil,
+              update.caskFullToken == nil,
+              let context = update.pythonContext,
+              context.manager == .uvTool,
+              context.provenance == .publicPyPI,
+              let selected = entry.diagnostic.observedSelectionPair,
+              update.selectedEntryPath == selected.entry,
+              update.selectedTarget == selected.target,
+              let declared = entry.definition.packages.first(where: { $0.manager == .uvTool }),
+              normalizedPythonProject(context.project) == normalizedPythonProject(declared.name)
+        else { return false }
+        return true
+    }
+
+    /// The complete uv tool Update route: exact C evidence plus the published verification of the
+    /// same selection and the same declared package. The grant is checked by the caller.
+    static func verifiedUvToolUpdate(_ entry: InventoryEntry) -> Bool {
+        guard uvToolUpdateContext(entry),
+              let context = entry.update?.pythonContext,
+              let installation = exactVerifiedInstallation(entry: entry),
+              installation.manager == .uvTool,
+              let python = installation.pythonEnvironment
+        else { return false }
+        return python.indexProvenance == .publicPyPI
+            && python.installedVersion == context.installedVersion
+            && python.interpreterVersion == context.interpreterVersion
+    }
+
+    /// PEP 503 normalization for display-side matching only. The Core proof remains authoritative.
+    private static func normalizedPythonProject(_ value: String) -> String {
+        var result = ""
+        var previousSeparator = false
+        for scalar in value.lowercased().unicodeScalars {
+            if scalar == "-" || scalar == "_" || scalar == "." {
+                if !previousSeparator {
+                    result.unicodeScalars.append("-")
+                    previousSeparator = true
+                }
+            } else {
+                result.unicodeScalars.append(scalar)
+                previousSeparator = false
+            }
+        }
+        return result
+    }
+
+    /// The exactly verified manager for this entry's current selection when the registry also
+    /// declares that manager. The removal affordance and the removal preparation gate both read
+    /// this one predicate, so a control is offered exactly when a preparation can start.
     ///
     /// A registry declaration is not proof, the `standalone` source heuristic is not proof, and an
     /// observation for another registry entry or for a selection the diagnostics no longer publish
     /// is not this entry's proof. The operation boundary re-checks the same registry ID and the same
     /// entry/target pair before Core runs anything, so the control offered here and the mutation
     /// that is authorized can never disagree about which selection they mean.
-    private static func verifiedManager(entry: InventoryEntry) -> PackageManager? {
-        guard let ownership = entry.ownership,
-              ownership.registryID == entry.registryID,
-              let installation = ownership.verifiedInstallation,
-              let selected = entry.diagnostic.observedSelectionPair,
-              installation.selection.entryPath == selected.entry,
-              installation.selection.canonicalTarget == selected.target
-        else { return nil }
-        return installation.manager
-    }
-
-    /// The exactly verified manager for this entry's current selection when the registry also
-    /// declares that manager. The removal affordance and the removal preparation gate both read
-    /// this one predicate, so a control is offered exactly when a preparation can start.
     static func exactVerifiedManager(entry: InventoryEntry) -> PackageManager? {
-        guard let manager = verifiedManager(entry: entry),
-              declares(manager, definition: entry.definition)
-        else { return nil }
-        return manager
+        exactVerifiedInstallation(entry: entry)?.manager
     }
 
     private static func declares(
@@ -381,6 +497,13 @@ public struct ManagementPresentation: Equatable, Sendable {
                 : .unavailable(
                     HomebrewCaskUninstallUnavailableReason.operationNotAccepted.message
                 )
+        case .uvTool:
+            return accepted.contains(.uvToolUninstall)
+                ? .prepareUvToolUninstall
+                : .unavailable(UvToolUninstallUnavailableReason.operationNotAccepted.message)
+        case .pip:
+            // Pip has no mutation vocabulary at all (D-021): the route is structurally absent.
+            return .hidden
         }
     }
 

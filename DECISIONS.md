@@ -795,3 +795,87 @@ when they were written.
 `milestone/m13-homebrew` (`1312650`) was fully contained in `origin/main` after the merge and was
 deleted locally and on origin. After that deletion, `origin` keeps `main` only. The M11 and M12
 milestone branches were already deleted on 2026-11-19. No public release is authorized.
+
+---
+
+## M14 — planning freeze and phase acceptances (2026-11-27 → 2026-12-02)
+
+`briefs/M14-plan.md` was frozen on a new branch `milestone/m14-python` created from `main` at
+`882afd3`, with rulings R1–R16 binding the phase briefs. The plan extends the three-layer
+architecture (D-001) to two distinct Python manager identities: `.uvTool` (`uv tool`, ownership,
+read-only PyPI latest-check, Update and Uninstall) and `.pip` (verified read-only diagnostics,
+never a mutation). Recorded technical rulings carried from the plan: PEP 440 ordering and
+`Requires-Python` filtering (R2/R3), separate `uvToolUpdate`/`uvToolUninstall` D-021 vocabulary
+with **no** pip cases (R4, OD-M14-1), `"~/.local/bin"` added to `aider` (OD-M14-2), bounded uv/PyPI
+timeouts and size caps (R15), and the shipping CLI remaining read-only (D-022, R8).
+
+Phase A was re-probed and its original blanket PASS superseded by a dated supplement; B–F then
+landed the ownership contract, the PEP 440/PyPI engine, the uv operation adapters and the native
+workflow, all with Python mutation disabled in the shipped catalogue. E declared `aider-chat` and
+`hermes-agent` as read-only `.uvTool` and `.pip` candidates and parity-tested them.
+
+G is accepted at `c6f90db` (`test(m14-g): accept isolated Python workflows and native app
+evidence`) with the final fixture `75d4904` on `430e606`, exercised against accepted F product
+`b8e2dc3`. Fully independent (D-014) disposable evidence, run by the orchestrator, observed:
+862 Core + 184 AppSupport tests (1,046) with zero failures/skips and the four named anchors;
+10 packaging checks; 23 Python fixture self-tests plus Swift guard probes; **124/124 Python
+fixture checks and 95/95 Swift host checks** over 242 recorded steps, 233 guarded spawns, 134 uv
+queries, 13 PyPI transports and **four real mutations at exit 0**; 43 loopback index requests and
+**zero upstream connections**; and a native Accessibility journey for all four preview/confirm
+types. Pins: uv 0.13.10 (macOS arm64) and Python 3.15.2, with loopback TLS substituting the fixture
+index at the test-runner boundary. That establishes local containment and product behaviour only —
+it is not a claim of public PyPI reachability or networked CLI parity, and the fixture registry
+carried its grants in memory, never in `DefaultDetectors.json`.
+
+## D-025 — uv tool Update/Uninstall grants for `aider` and `hermes`
+
+**Status:** settled at M14-H (2026-12-02).
+**Source:** `AGENT_LENS_SCOPE.md` §5, §6, §22.2; `briefs/M14-plan.md` (R4, R8, phase G/H);
+`walkthroughs/M14-python-acceptance.md`; owner authorization 2026-12-02.
+
+D-021's promotion clause is applied exactly twice. The owner authorized `uvToolUpdate` and
+`uvToolUninstall` **individually** for the uv-managed `aider-chat` and `hermes-agent` installations,
+conditional on passing independent disposable acceptance. G supplied that evidence per ID — an
+explicit preview, a real stale-token refusal, Cancel without mutation, explicit confirmation, a
+verified version advance, cache invalidation, and Uninstall removing the named environment and
+every receipt-managed shim offline — for both IDs, and the orchestrator independently observed it
+(D-014). H therefore sets, on those two definitions and no others:
+
+`acceptedOperations: ["homebrewFormulaUpdate", "homebrewFormulaUninstall", "uvToolUpdate",
+"uvToolUninstall"]`
+
+The existing Homebrew declarations and grants are preserved, and no other catalogue entry gains a
+grant. `AcceptedOperation` still has **no** pip case, so a verified pip/pipx installation stays a
+read-only diagnostic (`virtualEnvironment`, `pipxEnvironment`, `externallyManagedSystem`,
+`sharedPrefix`) with no mutation affordance, and a `yes: pip ...` matrix cell is invalid. The
+shipping CLI still has no mutation verb (D-022).
+
+**User-facing conditions (what `yes: uvTool (verified uv tool copies only)` promises).** The action
+appears only when the matching grant is present, the entry declares a `.uvTool` candidate, and a
+current ownership proof verifies the selected copy as a uv tool environment from a supported
+receipt. Update additionally needs an affirmative supported source (the single public default index
+record; a custom index, a direct URL/VCS source, or unknown provenance refuses), no exact pin
+(`==`/`===`) on any receipt requirement, an observed interpreter compatible with the candidate's
+`Requires-Python`, and a newer stable PEP 440 candidate within the receipt's non-exact constraints.
+Uninstall needs exact ownership, is fully offline, and accounts for every receipt-managed shim.
+Drift between preview and confirmation is refused rather than retargeted. Everything outside those
+conditions — including the observed standalone `hermes` wrapper, which is a 76-byte `/bin/sh` script
+from a git checkout with no uv receipt — remains informational. The standalone Hermes route is
+therefore still unresolved, not verified.
+
+**Consequence:** no identity, ownership proof, classifier, timeout or cache changed; only the four
+grants and their parity/documentation surfaces. The capability matrix, its bidirectional tests, the
+bundled-resource and registry grant maps and the packaged-resource assertions now pin all four
+grants and continue to pin zero pip grants and unchanged unrelated IDs.
+
+## M14-H — milestone closeout
+
+The catalogue and CI changes were prepared in parallel from `57bb7ad` and combined on
+`milestone/m14-python`. The bundled registry and capability matrix carry the D-025 grants.
+The hosted job runs the pinned real-uv fixture with in-memory test grants. Its verifier checks
+the packaged grants separately from the headless mutation evidence. The Swift floors match the
+combined local run of 863 Core and 184 AppSupport tests.
+The combined closeout gates are the isolated build, the full Swift suite and four named
+anchors, import guards, debug app build and packaging parity, and the disposable headless replay.
+Verify the hosted run at the submitted commit before merge. Merge and release require separate
+owner decisions.

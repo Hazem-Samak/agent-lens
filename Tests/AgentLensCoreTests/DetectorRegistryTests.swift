@@ -108,8 +108,9 @@ private func registryJSON(_ detectors: [String], schemaVersion: Int = 2) -> Stri
         .aiHarness, .aiCodingTool,
     ])
     #expect(definitions.allSatisfy { $0.versionQuery == .standard })
-    // One exact per-ID grant map: codex keeps npm, and only the four Homebrew-promoted
-    // entries add grants. Every other definition is explicitly empty.
+    // One exact per-ID grant map: codex keeps npm, the four Homebrew-promoted entries keep their
+    // grants, and M14-H adds the two separately authorized, independently accepted uv operations to
+    // `hermes` and `aider` only. Every other definition is explicitly empty.
     let expectedAcceptedOperations: [String: [AcceptedOperation]] = [
         "codex": [.npmUpdate, .npmUninstall],
         "opencode": [],
@@ -117,8 +118,12 @@ private func registryJSON(_ detectors: [String], schemaVersion: Int = 2) -> Stri
         "claude": [],
         "gemini": [],
         "cline": [],
-        "hermes": [.homebrewFormulaUpdate, .homebrewFormulaUninstall],
-        "aider": [.homebrewFormulaUpdate, .homebrewFormulaUninstall],
+        "hermes": [
+            .homebrewFormulaUpdate, .homebrewFormulaUninstall, .uvToolUpdate, .uvToolUninstall,
+        ],
+        "aider": [
+            .homebrewFormulaUpdate, .homebrewFormulaUninstall, .uvToolUpdate, .uvToolUninstall,
+        ],
         "goose": [.homebrewFormulaUpdate, .homebrewFormulaUninstall],
         "kiro-cli": [.homebrewCaskUpdate, .homebrewCaskUninstall],
         "omp": [],
@@ -176,10 +181,13 @@ private func registryJSON(_ detectors: [String], schemaVersion: Int = 2) -> Stri
     #expect(definitions[5].uninstallInstructionsURL == nil)
 
     // M11-D collision batch: identity rows copied from docs/catalogue-identities.md.
+    // M14-E appends the read-only Python candidates after the formula declaration.
     #expect(definitions[6].displayName == "Hermes")
     #expect(definitions[6].extraSearchRoots == ["~/.local/bin"])
     #expect(definitions[6].packages == [
         try DeclaredPackage(manager: .homebrewFormula, name: "hermes-agent"),
+        try DeclaredPackage(manager: .uvTool, name: "hermes-agent"),
+        try DeclaredPackage(manager: .pip, name: "hermes-agent"),
     ])
     #expect(definitions[6].informationURL?.absoluteString
             == "https://hermes-agent.nousresearch.com/docs/getting-started/installation")
@@ -187,9 +195,12 @@ private func registryJSON(_ detectors: [String], schemaVersion: Int = 2) -> Stri
             == "https://hermes-agent.nousresearch.com/docs/getting-started/updating#uninstalling")
 
     #expect(definitions[7].displayName == "Aider")
-    #expect(definitions[7].extraSearchRoots.isEmpty)
+    // `uv tool install aider-chat` writes its shim to `uv tool dir --bin` (~/.local/bin).
+    #expect(definitions[7].extraSearchRoots == ["~/.local/bin"])
     #expect(definitions[7].packages == [
         try DeclaredPackage(manager: .homebrewFormula, name: "aider"),
+        try DeclaredPackage(manager: .uvTool, name: "aider-chat"),
+        try DeclaredPackage(manager: .pip, name: "aider-chat"),
     ])
     #expect(definitions[7].informationURL?.absoluteString == "https://aider.chat/docs/install.html")
     #expect(definitions[7].uninstallInstructionsURL == nil)
@@ -410,19 +421,20 @@ private func collisionIdentityViolations(in definitions: [DetectorDefinition]) -
     // The complete closed vocabulary is accepted in declared order: one case per package kind and
     // operation (M13-D R4).
     let vocabulary = try DetectorRegistry.validate(data: Data(registryJSON([
-        detectorJSON(extraFields: #""acceptedOperations":["npmUpdate","npmUninstall","homebrewFormulaUpdate","homebrewFormulaUninstall","homebrewCaskUpdate","homebrewCaskUninstall"]"#)
+        detectorJSON(extraFields: #""acceptedOperations":["npmUpdate","npmUninstall","homebrewFormulaUpdate","homebrewFormulaUninstall","homebrewCaskUpdate","homebrewCaskUninstall","uvToolUpdate","uvToolUninstall"]"#)
     ]).utf8))
     #expect(vocabulary[0].acceptedOperations == [
         .npmUpdate, .npmUninstall,
         .homebrewFormulaUpdate, .homebrewFormulaUninstall,
         .homebrewCaskUpdate, .homebrewCaskUninstall,
+        .uvToolUpdate, .uvToolUninstall,
     ])
 
     try expectError(
         .invalidField(
             field: "acceptedOperations[0]",
             id: "x",
-            reason: "must be one of npmUpdate, npmUninstall, homebrewFormulaUpdate, homebrewFormulaUninstall, homebrewCaskUpdate, homebrewCaskUninstall"
+            reason: "must be one of npmUpdate, npmUninstall, homebrewFormulaUpdate, homebrewFormulaUninstall, homebrewCaskUpdate, homebrewCaskUninstall, uvToolUpdate, uvToolUninstall"
         ),
         when: #""acceptedOperations":["npmUpgrade"]"#
     )

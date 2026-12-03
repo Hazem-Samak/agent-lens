@@ -16,6 +16,7 @@ public struct Version: Equatable, Hashable, Sendable, CustomStringConvertible {
 public enum VersionScheme: Equatable, Sendable {
     case semanticVersion
     case homebrewStable
+    case pep440
 }
 
 public enum VersionOrdering: Equatable, Sendable {
@@ -44,6 +45,9 @@ public enum UnknownReason: Equatable, Sendable {
     case budgetExhausted
     case metadataInvalid
     case queryTimedOut
+    /// M14-C: newer stable PyPI releases exist, but none is shown to support the observed Python
+    /// interpreter. This is not a request to upgrade Python.
+    case pythonInterpreterIncompatible
     /// M13-B cask latest-check reasons. Additive: every existing arm keeps its text.
     case caskTracksLatest
     case caskAutoUpdates

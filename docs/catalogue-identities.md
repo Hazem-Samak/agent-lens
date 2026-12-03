@@ -18,6 +18,28 @@ memory, a proposal, or a local installation. A correction here requires a new re
 - Repository file created: this document only. No registry, source, test, script, CI, brief,
   walkthrough, README, DECISIONS, ROADMAP, or scope edit.
 
+> **Revision 2 — M14 supplement (2026-12-02).** M14 resolves the two M11 “non-declarable” Python
+> rows below; **the revision-1 rulings remain recorded in the M11 rows**, where the
+> “not a declarable manager in M11” wording is true only of M11. Later, separately accepted
+> evidence changed three things. (1) M14-E declared PyPI `aider-chat` and `hermes-agent` as
+> **read-only** `.uvTool` and `.pip` candidates (a candidate identity, never ownership proof) and
+> added `~/.local/bin` to `aider`; the packaging assertions confirm them. (2) M14-H applied the two
+> owner-authorized uv operations to each of those two IDs only —
+> `acceptedOperations: ["homebrewFormulaUpdate", "homebrewFormulaUninstall", "uvToolUpdate",
+> "uvToolUninstall"]` — after the accepted disposable Update/Uninstall evidence in
+> [the M14-G walkthrough](../walkthroughs/M14-python-acceptance.md). The Homebrew declarations and
+> grants are unchanged. (3) No pip mutation exists at all: `AcceptedOperation` has no pip case, so
+> a verified pip/pipx layout stays a read-only diagnostic. The supported pip and pipx layouts this
+> project can verify carry **unknown index provenance** — a named pip installation need not write
+> `direct_url.json`, non-default or absent index evidence is not affirmative — so they make no
+> public PyPI request and no cache lookup. Only a uv receipt that records the single supported
+> public default index (`https://pypi.org/simple`, default, simple, `explicit = false`, no direct
+> source) is affirmative public-PyPI provenance; an ordinary implicit uv index is not, and neither
+> a custom index, a direct URL/VCS source nor an unknown provenance authorizes a PyPI check or an
+> update. The observed standalone `hermes` wrapper is still unresolved: a 76-byte `/bin/sh` wrapper
+> from a git checkout has no uv receipt, so it gets no uv action and no PyPI check. Nothing here
+> re-derives an identity; the M11 source URLs, dates, layouts, and version shapes stand.
+
 ## How to read the marks
 
 | Mark | Meaning in this packet |
@@ -264,7 +286,7 @@ cite the raw file under `E/`; `binding-plan` rows cite the plan.
 | Category | `aiAgent` | `binding-plan` | plan §4 |
 | Fixture | synthetic `singleDirectory` / `standalone` | `binding-plan` + `observed-local` | plan §4; source checkout measured |
 | Formula candidate | `hermes-agent` 0.22.4; binaries `hermes`, `hermes-acp`, `hermes-agent` | `verified-docs` | https://formulae.brew.sh/formula/hermes-agent |
-| Non-declarable identity | PyPI `hermes-agent` 0.19.0 (Nous Research summary) is documented but is not a declarable manager in M11 | `verified-docs` + `binding-plan` | https://pypi.org/project/hermes-agent/; plan §3/R2 |
+| Non-declarable identity | PyPI `hermes-agent` 0.19.0 (Nous Research summary) is documented but is not a declarable manager in M11 *(superseded for read-only declaration plus the two uv grants by Revision 2; pip stays diagnostic-only)* | `verified-docs` + `binding-plan` | https://pypi.org/project/hermes-agent/; plan §3/R2 |
 | Source-install layout | checkout `~/.hermes/hermes-agent/`; launcher wrapper `~/.local/bin/hermes`; data `~/.hermes/`; `HERMES_HOME` and `--dir` override; installer bootstraps a pinned uv and does not reuse a uv on PATH | `verified-docs` | installation docs; https://hermes-agent.nousresearch.com/install.sh (read, never executed) |
 | Observed layout | 76-byte `/bin/sh` wrapper at `~/.local/bin/hermes` exec'ing `~/.hermes/hermes-agent/.hermes/bin/hermes`; install method `git`; extra binaries `hermes-agent`, `hermes-acp` in `.hermes/bin` | `observed-local` | `E/local/layouts.txt`; `E/local/hermes.json` |
 | Homebrew layout | `Cellar/hermes-agent/<version>/bin/{hermes,hermes-acp,hermes-agent}`; no Cellar tree was observed | `verified-docs` (formula) / `unverified` (tree) | formula page |
@@ -276,7 +298,9 @@ cite the raw file under `E/`; `binding-plan` rows cite the plan.
 
 - The local install is a git checkout; `classifySource` calls it `standalone`. `observed-local`.
 - uv is the bootstrap tool, not a package manager identity; PyPI `hermes-agent` is documented but
-  not declarable. `binding-plan`.
+  not declarable. `binding-plan`. *(Revision 2: declared read-only, with the two accepted uv
+  operations on a verified uv tool receipt; the standalone wrapper this document measured still has
+  no receipt, so it remains informational and unresolved.)*
 - `hermes-agent` and `hermes-acp` are second executables. They are known limits, not detectors.
   `verified-docs` (formula binaries) + `binding-plan`.
 - The version output is multi-line and contains a date plus a build token. First-match extraction
@@ -296,7 +320,7 @@ cite the raw file under `E/`; `binding-plan` rows cite the plan.
 | Category | `aiCodingTool` | `binding-plan` | plan §4 |
 | Fixture | synthetic `singleDirectory` / `standalone` | `binding-plan` | plan §4 |
 | Formula candidate | `aider` 0.86.2, binary `aider` | `verified-docs` | https://formulae.brew.sh/formula/aider |
-| Non-declarable identity | PyPI/uv/pipx `aider-chat` 0.86.2 is documented but is not a declarable manager in M11 | `verified-docs` + `binding-plan` | https://pypi.org/project/aider-chat/; install docs; plan §3/R2 |
+| Non-declarable identity | PyPI/uv/pipx `aider-chat` 0.86.2 is documented but is not a declarable manager in M11 *(superseded for read-only declaration plus the two uv grants by Revision 2; pip stays diagnostic-only)* | `verified-docs` + `binding-plan` | https://pypi.org/project/aider-chat/; install docs; plan §3/R2 |
 | Install layouts | formula `Cellar/aider/<version>/bin/aider`; uv tool `<uv-tool-dir>/aider-chat/bin/aider`; pipx/pip venv equivalents; the vendor warns system package managers often install incorrect dependencies | `verified-docs` | install docs; uv scratch route |
 | Observed layout | none on PATH (not installed); scratch uv tool installed only for measurement | `observed-local` | `E/local/which.log`; `E/scratch/manifest-before-cleanup.txt` |
 | Version query | argv `["--version"]`; stream `stdout`; line `first`. Official CLI reference says “Show the version number and exit.” Raw measured (scratch uv install): `aider 0.86.2`. First token `0.86.2`. | `verified-docs` (flag) + `observed-local` (shape) | https://aider.chat/docs/config/options.html; `E/scratch/aider-version.json` |
@@ -309,8 +333,9 @@ cite the raw file under `E/`; `binding-plan` rows cite the plan.
   current `ToolDetector.versionTimeout` of 3 s (`Sources/AgentLensCore/Detection/ToolDetector.swift:81`).
   A cold uv/Python start may therefore yield unknown version. Unknown is safe; do not raise the
   timeout in M11. `observed-local` + `binding-plan`.
-- uv, pip, and pipx are not declarable managers; the formula is the only frozen candidate.
-  `binding-plan`.
+- uv, pip, and pipx are not declarable managers in M11; the formula is the only frozen M11
+  candidate. `binding-plan`. *(Revision 2: `.uvTool` and `.pip` are declared candidates. Aider's two grants
+  apply to verified uv tool copies. Pip copies receive read-only diagnostics.)*
 - No uninstall instructions were found; do not invent a pip/uv uninstall command as a vendor
   instruction. `verified-docs` (absence).
 - The uv tool path and pip venv paths are not Homebrew Cellar paths; they would classify

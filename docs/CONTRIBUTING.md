@@ -48,7 +48,7 @@ unknown keys are rejected at every level. Each detector has these fields:
 | `fixture` | policy: yes | `{ "layout": <layout>, "expectedSource": <source> }`. |
 | `category` | yes | Closed: `aiAgent`, `aiCodingTool`, `aiHarness`. |
 | `packages` | yes | Array (may be empty) of `{ "manager": <manager>, "name": <package> }`; duplicates rejected. |
-| `acceptedOperations` | no | Closed: `npmUpdate`, `npmUninstall`, `homebrewFormulaUpdate`, `homebrewFormulaUninstall`, `homebrewCaskUpdate`, `homebrewCaskUninstall`; no duplicates. Absent/empty means informational. |
+| `acceptedOperations` | no | Closed: `npmUpdate`, `npmUninstall`, `homebrewFormulaUpdate`, `homebrewFormulaUninstall`, `homebrewCaskUpdate`, `homebrewCaskUninstall`, `uvToolUpdate`, `uvToolUninstall`; no duplicates. Absent/empty means informational. |
 | `informationURL` | no | HTTPS URL with a host and no user information. |
 | `uninstallInstructionsURL` | no | Same HTTPS rule; only a real published instruction page. |
 | `versionQuery` | yes | `{ "arguments": [...], "stream": <stream>, "line": <line> }`. |
@@ -56,9 +56,12 @@ unknown keys are rejected at every level. Each detector has these fields:
 Closed vocabularies:
 
 - **Categories:** `aiAgent`, `aiCodingTool`, `aiHarness`.
-- **Package managers:** `npm`, `homebrewFormula`, `homebrewCask` — nothing else is declarable in
-  M11. uv, pip, pipx, cargo, bun, PyPI, MacPorts, and WinGet identities
-  stay documentation-only until their ownership adapters exist.
+- **Package managers:** `npm`, `homebrewFormula`, `homebrewCask`, `uvTool`, `pip`. Nothing else is
+  declarable. `.uvTool` names a `uv tool` environment; `.pip` names a pip or pipx environment. Both
+  Python names follow PEP 508/PEP 503 package grammar (one path component, no extras, no specifier)
+  and both are compared after PEP 503 normalization. A `.pip` declaration is diagnostic only: there
+  is **no** pip mutation operation. cargo, bun, MacPorts, and WinGet identities stay
+  documentation-only until their ownership adapters exist.
 - **Fixture layouts:** `npmGlobal`, `singleDirectory`, `brewCellar`.
 - **Fixture expected sources:** `npm`, `brew`, `standalone`.
 - **Version-query stream:** `stdout`, `stderr`.
@@ -108,15 +111,24 @@ Homebrew prefix is not formula proof.
 ## Mutation acceptance gate (D-021)
 
 Detection never implies mutation eligibility. A new tool ships **informational**: no Update, no
-Uninstall, even when npm ownership verifies. Promotion requires the entry's `acceptedOperations`
+Uninstall, even when manager ownership verifies. Promotion requires the entry's `acceptedOperations`
 to contain the operation and a separately accepted, owner-authorized mutation scenario. Do not add
 `acceptedOperations` as part of a data-only contribution, and do not present a matrix `yes` cell
 without both the accepted operation and a declared candidate of that same manager kind whose
 ownership was verified by that manager's probe — an npm candidate verified as npm-global, a
-Homebrew formula candidate verified as a Homebrew formula copy, or a Homebrew cask candidate
-verified as a Homebrew cask copy. A Homebrew cask additionally needs a supported support class:
-a cask with an app artifact or an uninstall stanza stays informational however its ownership
-verifies.
+Homebrew formula candidate verified as a Homebrew formula copy, a Homebrew cask candidate verified
+as a Homebrew cask copy, or a uv tool candidate verified as a uv tool environment. A Homebrew cask
+additionally needs a supported support class: a cask with an app artifact or an uninstall stanza
+stays informational however its ownership verifies.
+
+Only `hermes` and `aider` have the two uv grants. Each operation has its own disposable acceptance
+evidence and requires fresh ownership of the selected environment and every receipt-managed shim.
+
+- **Update** requires the receipt’s sole supported public PyPI index and a newer stable release
+  compatible with the verified base interpreter and the recorded requirements. An exact pin on any
+  requirement, an unsupported channel or an unsupported receipt setting blocks Update.
+- **Uninstall** works offline. A pinned, direct-source or unknown-index installation remains eligible
+  when the app can verify the exact environment and all shims to remove.
 
 ## The capability matrix row
 
@@ -127,17 +139,23 @@ with these cells:
 - `tested fixture`: `synthetic <layout>` using the registry fixture layout.
 - `declared packages`: every candidate as `<manager>:<name>`, semicolon-separated, registry order;
   `none` when empty.
-- `latest-check` describes read-only update checks. Include `yes: npm`, `yes: homebrewFormula`, and
-  `yes: homebrewCask` for the respective declared package types. When more than one applies, list
-  them in that order, separated by `; `. Use `disabled: <reason>` when none applies.
+- `latest-check` describes read-only update checks. Include `yes: npm`, `yes: homebrewFormula`,
+  `yes: homebrewCask`, `yes: uvTool`, and `yes: pip` for the respective declared package types. When
+  more than one applies, list them in that order, separated by `; `. The Python segments are
+  conditional vocabulary, not an unconditional query: `yes: uvTool (affirmative verified public-PyPI
+  provenance only)` performs a PyPI request only after local proof shows the affirmative single
+  public default index record, and the `pip` segment records that currently supported pip/pipx
+  layouts carry unknown index provenance, so they make no request. Use `disabled: <reason>` when
+  none applies.
 - `Update` / `Uninstall`: one `yes:` segment per accepted, matching declared package kind, in the
-  fixed order `npm`, `homebrewFormula`, `homebrewCask`, joined by `; `. The only accepted affirmative
-  segments are `yes: npm (verified npm-global copies only)`,
-  `yes: homebrewFormula (verified Homebrew formula copies only)` and
-  `yes: homebrewCask (verified Homebrew cask copies only)`. A segment appears only for an entry
-  whose `acceptedOperations` contains the matching kind-specific operation and which declares a
-  candidate of that same kind; otherwise the cell is `informational: <reason>` or
-  `disabled: <reason>`.
+  fixed order `npm`, `homebrewFormula`, `homebrewCask`, `uvTool`, joined by `; `. The only accepted
+  affirmative segments are `yes: npm (verified npm-global copies only)`,
+  `yes: homebrewFormula (verified Homebrew formula copies only)`,
+  `yes: homebrewCask (verified Homebrew cask copies only)` and
+  `yes: uvTool (verified uv tool copies only)`. A segment appears only for an entry whose
+  `acceptedOperations` contains the matching kind-specific operation and which declares a candidate
+  of that same kind; otherwise the cell is `informational: <reason>` or `disabled: <reason>`. A
+  `yes: pip ...` cell is never valid, because `AcceptedOperation` has no pip case.
 - `known limits`: non-empty, specific facts — deprecations, collisions, classification surprises,
   second executables, version-shape noise, and vendor-owned updaters.
 

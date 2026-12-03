@@ -646,6 +646,7 @@ public enum NpmUpdateOperation {
         case .caskTracksLatest: .unsupportedVersion
         case .caskAutoUpdates, .caskDisabled: .probeFailed
         case .caskMetadataInconsistent: .metadataInvalid
+        case .pythonInterpreterIncompatible: .metadataInvalid
         }
     }
 

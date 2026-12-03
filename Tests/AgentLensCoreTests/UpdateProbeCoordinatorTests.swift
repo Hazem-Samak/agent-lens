@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 import Testing
@@ -3844,4 +3845,1228 @@ private func runCaskStage(
     #expect(results[15].status == .unknown(
         installed: Version("1.0.0"), reason: .budgetExhausted
     ))
+}
+
+// MARK: - M14-C Python coordinator fixtures
+
+private final class M14CValueBox<T>: @unchecked Sendable {
+    var value: T
+    init(_ value: T) { self.value = value }
+}
+
+private func m14cScratchRoot(_ label: String) throws -> URL {
+    let environment = ProcessInfo.processInfo.environment
+    guard let basePath = [environment["AGENT_LENS_TEST_SCRATCH"], environment["TMPDIR"]]
+        .compactMap({ $0 })
+        .first(where: { !$0.isEmpty })
+    else {
+        throw NSError(
+            domain: "AgentLensM14CCoordinatorTests", code: 1,
+            userInfo: [NSLocalizedDescriptionKey: "no approved test scratch root"]
+        )
+    }
+    let base = URL(fileURLWithPath: basePath, isDirectory: true).resolvingSymlinksInPath()
+    let root = base.appendingPathComponent(
+        "agentlens-m14c-coordinator-\(label)-\(UUID().uuidString)", isDirectory: true
+    )
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    return root.resolvingSymlinksInPath()
+}
+
+private func m14cWrite(_ url: URL, _ contents: String) throws {
+    try FileManager.default.createDirectory(
+        at: url.deletingLastPathComponent(), withIntermediateDirectories: true
+    )
+    try Data(contents.utf8).write(to: url)
+}
+
+private func m14cWriteExecutable(_ url: URL, _ contents: String) throws {
+    try m14cWrite(url, contents)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+}
+
+private func m14cRecordSHA256(_ data: Data) -> String {
+    Data(SHA256.hash(data: data))
+        .base64EncodedString()
+        .replacingOccurrences(of: "+", with: "-")
+        .replacingOccurrences(of: "/", with: "_")
+        .replacingOccurrences(of: "=", with: "")
+}
+
+private enum M14CProvenance {
+    case publicPyPI
+    case customIndex
+    case unknown
+    case direct
+}
+
+private enum M14CPythonKind {
+    case uv
+    case pip
+}
+
+private struct M14CPythonFixture {
+    let kind: M14CPythonKind
+    let root: URL
+    let toolDir: URL
+    let binDir: URL
+    let envRoot: URL
+    let script: URL
+    let entry: URL
+    let managerDir: URL
+    let manager: URL
+    let distInfo: URL
+    let interpreterVersion: String
+    let metadataVersion: String
+
+    init(
+        _ label: String,
+        kind: M14CPythonKind = .uv,
+        interpreterVersion: String = "3.15.2",
+        metadataVersion: String = "0.85.0",
+        requiresPython: String = ">=3.9",
+        provenance: M14CProvenance = .publicPyPI
+    ) throws {
+        self.kind = kind
+        self.interpreterVersion = interpreterVersion
+        self.metadataVersion = metadataVersion
+        root = try m14cScratchRoot(label)
+        toolDir = root.appendingPathComponent("tools", isDirectory: true)
+        binDir = root.appendingPathComponent("bin", isDirectory: true)
+        managerDir = root.appendingPathComponent("manager-bin", isDirectory: true)
+        manager = managerDir.appendingPathComponent("uv", isDirectory: false)
+        if kind == .uv {
+            envRoot = toolDir.appendingPathComponent("aider-chat", isDirectory: true)
+        } else {
+            envRoot = root.appendingPathComponent("venv", isDirectory: true)
+        }
+        script = envRoot.appendingPathComponent("bin/aider", isDirectory: false)
+        let siteVersion: String = {
+            let components = interpreterVersion.split(separator: ".", omittingEmptySubsequences: false)
+            guard components.count >= 2 else { return "3.15" }
+            return "\(components[0]).\(components[1])"
+        }()
+        distInfo = envRoot.appendingPathComponent(
+            "lib/python\(siteVersion)/site-packages/aider_chat-\(metadataVersion).dist-info",
+            isDirectory: true
+        )
+        if kind == .uv {
+            entry = binDir.appendingPathComponent("aider", isDirectory: false)
+        } else {
+            entry = script
+        }
+
+        try FileManager.default.createDirectory(
+            at: envRoot.appendingPathComponent("bin"), withIntermediateDirectories: true
+        )
+        try FileManager.default.createDirectory(at: binDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: distInfo, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: managerDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: managerDir.appendingPathComponent("empty"), withIntermediateDirectories: true
+        )
+        if kind == .uv {
+            try m14cWriteExecutable(manager, "#!/bin/sh\nexit 0\n")
+        }
+        try m14cWriteExecutable(
+            envRoot.appendingPathComponent("bin/python"), "#!/bin/sh\nexit 0\n"
+        )
+        let scriptData = Data("#!/\(envRoot.path)/bin/python\nprint('aider')\n".utf8)
+        try Data(scriptData).write(to: script)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        if kind == .uv {
+            try FileManager.default.createSymbolicLink(
+                atPath: entry.path, withDestinationPath: script.path
+            )
+        }
+        try m14cWrite(envRoot.appendingPathComponent("pyvenv.cfg"), """
+        home = /opt/homebrew/opt/python/bin
+        implementation = CPython
+        version_info = \(interpreterVersion)
+        include-system-site-packages = false
+
+        """)
+        let hash = m14cRecordSHA256(scriptData)
+        try m14cWrite(distInfo.appendingPathComponent("RECORD"), """
+        ../../../bin/aider,sha256=\(hash),\(scriptData.count)
+        aider_chat-\(metadataVersion).dist-info/RECORD,,
+
+        """)
+        try m14cWrite(
+            distInfo.appendingPathComponent("INSTALLER"), kind == .uv ? "uv\n" : "pip\n"
+        )
+        try m14cWrite(distInfo.appendingPathComponent("METADATA"), """
+        Metadata-Version: 2.1
+        Name: aider-chat
+        Version: \(metadataVersion)
+        Requires-Python: \(requiresPython)
+
+        """)
+        try m14cWrite(distInfo.appendingPathComponent("entry_points.txt"), """
+        [console_scripts]
+        aider = aider_chat.cli:main
+
+        """)
+        if provenance == .direct {
+            try m14cWrite(
+                distInfo.appendingPathComponent("direct_url.json"),
+                #"{"url":"file:///tmp/aider-chat.whl"}"#
+            )
+        }
+        if kind == .uv {
+            let index: String
+            switch provenance {
+            case .publicPyPI:
+                index = #"index = [{ url = "https://pypi.org/simple", explicit = false, default = true, format = "simple" }]"#
+            case .customIndex:
+                index = #"index = [{ url = "http://127.0.0.1:9/simple", explicit = false, default = true, format = "simple" }]"#
+            case .unknown, .direct:
+                index = ""
+            }
+            let options = index.isEmpty ? "" : "\n[tool.options]\n\(index)\n"
+            try m14cWrite(envRoot.appendingPathComponent("uv-receipt.toml"), """
+            [tool]
+            requirements = [{ name = "aider-chat" }]
+            python = "\(envRoot.path)/bin/python"
+            entrypoints = [
+                { name = "aider", install-path = "\(entry.path)", from = "aider-chat" },
+            ]
+            \(options)
+            """)
+        }
+    }
+
+    var environment: ShellEnvironment {
+        let path = kind == .uv
+            ? managerDir.path
+            : managerDir.appendingPathComponent("empty").path
+        return ShellEnvironment(
+            shellPath: "/bin/zsh",
+            pathEntries: [path],
+            pathJoined: path,
+            raw: ["PATH": path, "HOME": root.appendingPathComponent("home").path],
+            isDegraded: false
+        )
+    }
+
+    func definition(
+        id: String = "aider-id",
+        packages: [(PackageManager, String)]? = nil
+    ) throws -> DetectorDefinition {
+        let declared = try (packages ?? [(kind == .uv ? .uvTool : .pip, "aider-chat")]).map {
+            try DeclaredPackage(manager: $0.0, name: $0.1)
+        }
+        return try DetectorDefinition(
+            id: id,
+            displayName: "Aider",
+            executableName: "aider",
+            extraSearchRoots: [],
+            fixture: nil,
+            category: .aiCodingTool,
+            packages: declared,
+            informationURL: nil,
+            uninstallInstructionsURL: nil,
+            versionQuery: .standard
+        )
+    }
+
+    func diagnostic(
+        source: String = "standalone",
+        bannerVersion: String? = nil,
+        entryPath: String? = nil
+    ) -> ToolPathDiagnostic {
+        let selected = entryPath ?? entry.path
+        let target = URL(fileURLWithPath: selected)
+            .resolvingSymlinksInPath().standardizedFileURL.path
+        let directory = URL(fileURLWithPath: selected).deletingLastPathComponent().path
+        let candidate = PathCandidateObservation(
+            origin: .path(slotIndex: 0, directoryText: directory),
+            entryPath: selected,
+            kind: .executableSymlink,
+            canonicalTarget: target
+        )
+        let detected = DetectedTool(
+            displayName: "Aider",
+            executableName: "aider",
+            state: kind == .uv ? .installedAndOnPath : .installedNotOnPath,
+            entryPath: selected,
+            resolvedPath: target,
+            source: source,
+            version: bannerVersion
+        )
+        return ToolPathDiagnostic(
+            detectedTool: detected,
+            pathCandidates: [candidate],
+            firstLiveCandidate: candidate,
+            targetGroups: [
+                PathTargetGroup(canonicalTarget: target, entryPaths: [selected], firstSlotIndex: 0)
+            ],
+            repeatedPathSlotCount: 0,
+            sameTargetAliasCount: 0,
+            selection: .winner(candidate),
+            shadowedInstallationCount: 0,
+            installationVersions: []
+        )
+    }
+
+    func subject(
+        id: String = "aider-id",
+        packages: [(PackageManager, String)]? = nil,
+        source: String = "standalone",
+        bannerVersion: String? = nil
+    ) throws -> UpdateProbeSubject {
+        UpdateProbeSubject(
+            definition: try definition(id: id, packages: packages),
+            diagnostic: diagnostic(source: source, bannerVersion: bannerVersion)
+        )
+    }
+}
+
+private struct M14CUVRoot {
+    let toolDir: String
+    let binDir: String
+}
+
+private final class M14CPythonRunner: UpdateCommandRunner, @unchecked Sendable {
+    let roots: [String: M14CUVRoot]
+    let curlBody: Data
+    let curlFailure: CommandFailure?
+    let additional: (@Sendable (String, [String]) -> CommandOutcome)?
+    let onCurl: (@Sendable () -> Void)?
+    let onUVRootQuery: (@Sendable (Int) -> Void)?
+    let holdCurlEntered: OneShotSignal?
+    let holdCurlRelease: OneShotSignal?
+    private let queue = DispatchQueue(label: "agentlens.m14c.python.runner")
+    private var recorded: [(path: String, arguments: [String], timeout: TimeInterval)] = []
+
+    init(
+        roots: [String: M14CUVRoot],
+        curlBody: Data = Data(),
+        curlFailure: CommandFailure? = nil,
+        onCurl: (@Sendable () -> Void)? = nil,
+        onUVRootQuery: (@Sendable (Int) -> Void)? = nil,
+        holdCurlEntered: OneShotSignal? = nil,
+        holdCurlRelease: OneShotSignal? = nil,
+        additional: (@Sendable (String, [String]) -> CommandOutcome)? = nil
+    ) {
+        self.roots = roots
+        self.curlBody = curlBody
+        self.curlFailure = curlFailure
+        self.onCurl = onCurl
+        self.onUVRootQuery = onUVRootQuery
+        self.holdCurlEntered = holdCurlEntered
+        self.holdCurlRelease = holdCurlRelease
+        self.additional = additional
+    }
+
+    var calls: [(path: String, arguments: [String], timeout: TimeInterval)] {
+        queue.sync { recorded }
+    }
+
+    var curlCount: Int { calls.filter { $0.path == "/usr/bin/curl" }.count }
+    var uvRootQueryCount: Int {
+        calls.filter { $0.arguments.starts(with: ["tool", "dir"]) }.count
+    }
+
+    func run(
+        executablePath: String,
+        arguments: [String],
+        environment: [String: String],
+        timeout: TimeInterval
+    ) async -> CommandOutcome {
+        queue.sync { recorded.append((executablePath, arguments, timeout)) }
+        if executablePath == "/usr/bin/curl" {
+            onCurl?()
+            if let entered = holdCurlEntered, let release = holdCurlRelease {
+                await entered.signal()
+                await release.wait()
+            }
+            if let curlFailure { return .failure(curlFailure) }
+            return .success(curlBody)
+        }
+        if let root = roots[executablePath] {
+            if arguments == ["tool", "dir"] || arguments == ["tool", "dir", "--bin"] {
+                onUVRootQuery?(
+                    calls.filter { $0.arguments.starts(with: ["tool", "dir"]) }.count
+                )
+                let path = arguments == ["tool", "dir"] ? root.toolDir : root.binDir
+                return .success(Data((path + "\n").utf8))
+            }
+        }
+        if let additional { return additional(executablePath, arguments) }
+        return .failure(.spawnFailure)
+    }
+}
+
+private func m14cPayload(_ files: [[String: Any]]) -> Data {
+    let root: [String: Any] = [
+        "meta": ["api-version": "1.4"],
+        "name": "aider-chat",
+        "files": files,
+    ]
+    return try! JSONSerialization.data(withJSONObject: root)
+}
+
+private func m14cFile(
+    _ version: String,
+    requires: String? = nil,
+    yanked: Bool? = nil
+) -> [String: Any] {
+    var value: [String: Any] = [
+        "filename": "aider_chat-\(version)-py3-none-any.whl"
+    ]
+    if let requires { value["requires-python"] = requires }
+    if let yanked { value["yanked"] = yanked }
+    return value
+}
+
+private func m14cResponse(_ body: Data, status: Int = 200) -> Data {
+    var data = body
+    data.append(Data("\n\(status)\tapplication/vnd.pypi.simple.v1+json\n".utf8))
+    return data
+}
+
+private func m14cCacheURL(_ fixture: M14CPythonFixture) -> URL {
+    fixture.root.appendingPathComponent("update-metadata-v1.json")
+}
+
+private func m14cRun(
+    subjects: [UpdateProbeSubject],
+    fixture: M14CPythonFixture,
+    runner: UpdateCommandRunner,
+    mode: UpdateProbeMode,
+    now: Date = Date(timeIntervalSince1970: 1_800_000_000),
+    uptime: @escaping @Sendable () -> UInt64 = { 0 },
+    environment: ShellEnvironment? = nil
+) async -> [ToolUpdateResult] {
+    await UpdateProbeCoordinator.run(
+        subjects: subjects,
+        environment: environment ?? fixture.environment,
+        mode: mode,
+        runner: runner,
+        cacheURL: m14cCacheURL(fixture),
+        currentDirectory: fixture.root.path,
+        now: { now },
+        uptime: uptime
+    )
+}
+
+@Test func m14cPythonPlainAndOfflineNeverAdmitOrQueryAndPreserveWarmCache() async throws {
+    let fixture = try M14CPythonFixture("plain-offline")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let cache = PyPIUpdateMetadataCache(updateCacheURL: m14cCacheURL(fixture), now: { now })
+    #expect(cache.save([PyPICachedFacts(
+        project: "aider-chat",
+        interpreter: "3.15.2",
+        observedAt: now,
+        facts: try PyPIUpdateProbe.parsePayload(
+            data: m14cPayload([m14cFile("0.86.2")]), requestedProject: "aider-chat"
+        ).get()
+    )]))
+    let pypiURL = PyPIUpdateMetadataCache(updateCacheURL: m14cCacheURL(fixture), now: { now }).fileURL
+    let before = try Data(contentsOf: pypiURL)
+    let runner = M14CPythonRunner(
+        roots: [fixture.manager.path: M14CUVRoot(
+            toolDir: fixture.toolDir.path, binDir: fixture.binDir.path
+        )]
+    )
+    let subject = try fixture.subject()
+
+    let local = await m14cRun(
+        subjects: [subject], fixture: fixture, runner: runner, mode: .localOnly
+    )
+    #expect(local.first?.status == .unknown(installed: nil, reason: .notChecked))
+    let offline = await m14cRun(
+        subjects: [subject], fixture: fixture, runner: runner, mode: .offline
+    )
+    #expect(offline.first?.status == .unknown(installed: nil, reason: .networkUnavailable))
+    #expect(runner.calls.isEmpty)
+    #expect(try Data(contentsOf: pypiURL) == before)
+}
+
+@Test func m14cUvPublicPyPIPositiveUsesMetadataVersionNotBannerAndCaches() async throws {
+    let fixture = try M14CPythonFixture(
+        "uv-positive", metadataVersion: "0.85.0"
+    )
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let body = m14cPayload([
+        m14cFile("0.86.2", requires: ">=3.10"),
+        m14cFile("0.87.0", requires: ">=3.99"),
+    ])
+    let runner = M14CPythonRunner(
+        roots: [fixture.manager.path: M14CUVRoot(
+            toolDir: fixture.toolDir.path, binDir: fixture.binDir.path
+        )],
+        curlBody: m14cResponse(body)
+    )
+    let result = try #require(await m14cRun(
+        subjects: [try fixture.subject(bannerVersion: "9.9.9")],
+        fixture: fixture,
+        runner: runner,
+        mode: .checkUpdates
+    ).first)
+    #expect(result.status == .updateAvailable(
+        installed: Version("0.85.0"), latest: Version("0.86.2")
+    ))
+    #expect(result.localVersion == "0.85.0")
+    #expect(result.pythonContext?.project == "aider-chat")
+    #expect(result.pythonContext?.manager == .uvTool)
+    #expect(result.pythonContext?.interpreterVersion == "3.15.2")
+    #expect(result.pythonContext?.bannerVersion == "9.9.9")
+    #expect(result.pythonContext?.registry == "Public PyPI")
+    #expect(result.provenance == .freshProbe(observedAt: Date(timeIntervalSince1970: 1_800_000_000)))
+    #expect(runner.curlCount == 1)
+    #expect(runner.uvRootQueryCount == 4)
+    let cache = PyPIUpdateMetadataCache(
+        updateCacheURL: m14cCacheURL(fixture),
+        now: { Date(timeIntervalSince1970: 1_800_000_000) }
+    )
+    #expect(cache.lookup(project: "aider-chat", interpreter: "3.15.2") != nil)
+
+    let second = try #require(await m14cRun(
+        subjects: [try fixture.subject(bannerVersion: "9.9.9")],
+        fixture: fixture,
+        runner: runner,
+        mode: .checkUpdates
+    ).first)
+    #expect(second.status == result.status)
+    #expect(second.provenance == .cache(observedAt: Date(timeIntervalSince1970: 1_800_000_000)))
+    #expect(runner.curlCount == 1)
+    #expect(runner.uvRootQueryCount == 8)
+}
+
+@Test func m14cPipUnknownProvenanceDoesNoPyPIIOEvenWithWarmCache() async throws {
+    let fixture = try M14CPythonFixture("pip-unknown", kind: .pip)
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let cache = PyPIUpdateMetadataCache(updateCacheURL: m14cCacheURL(fixture), now: { now })
+    #expect(cache.save([PyPICachedFacts(
+        project: "aider-chat",
+        interpreter: "3.15.2",
+        observedAt: now,
+        facts: try PyPIUpdateProbe.parsePayload(
+            data: m14cPayload([m14cFile("9.9.9")]), requestedProject: "aider-chat"
+        ).get()
+    )]))
+    let pypiURL = PyPIUpdateMetadataCache(updateCacheURL: m14cCacheURL(fixture), now: { now }).fileURL
+    let before = try Data(contentsOf: pypiURL)
+    let runner = M14CPythonRunner(roots: [:])
+    let result = try #require(await m14cRun(
+        subjects: [try fixture.subject(bannerVersion: "0.85.0")],
+        fixture: fixture,
+        runner: runner,
+        mode: .checkUpdates
+    ).first)
+    #expect(result.status == .unknown(installed: Version("0.85.0"), reason: .unsupportedRegistry))
+    #expect(result.pythonContext?.provenance == .unknown)
+    #expect(result.pythonContext?.manager == .pip)
+    #expect(runner.calls.isEmpty)
+    #expect(try Data(contentsOf: pypiURL) == before)
+}
+
+@Test func m14cCustomAndDirectProvenanceRefuseWithoutPyPIIO() async throws {
+    for (label, provenance, expected) in [
+        ("custom", M14CProvenance.customIndex, PythonIndexProvenance.customIndex),
+        ("direct", M14CProvenance.direct, PythonIndexProvenance.nonRegistrySource),
+        ("unknown", M14CProvenance.unknown, PythonIndexProvenance.unknown),
+    ] {
+        let fixture = try M14CPythonFixture("provenance-\(label)", provenance: provenance)
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let runner = M14CPythonRunner(
+            roots: [fixture.manager.path: M14CUVRoot(
+                toolDir: fixture.toolDir.path, binDir: fixture.binDir.path
+            )],
+            curlBody: m14cResponse(m14cPayload([m14cFile("9.9.9")]))
+        )
+        let result = try #require(await m14cRun(
+            subjects: [try fixture.subject(bannerVersion: "0.85.0")],
+            fixture: fixture,
+            runner: runner,
+            mode: .checkUpdates
+        ).first)
+        #expect(result.status == .unknown(
+            installed: Version("0.85.0"), reason: .unsupportedRegistry
+        ))
+        #expect(result.pythonContext?.provenance == expected)
+        #expect(runner.curlCount == 0)
+        #expect(!FileManager.default.fileExists(atPath: m14cCacheURL(fixture).path))
+    }
+}
+
+@Test func m14cUnsupportedInstalledVersionAndChannelRefuseBeforePyPIIO() async throws {
+    for (version, expected) in [
+        ("invalid", UnknownReason.unsupportedVersion),
+        ("0.85.0+local", UnknownReason.unsupportedVersion),
+        ("0.86.0rc1", UnknownReason.unsupportedChannel),
+        ("0.86.0.dev1", UnknownReason.unsupportedChannel),
+    ] {
+        let fixture = try M14CPythonFixture(
+            "installed-\(version)", metadataVersion: version
+        )
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let runner = M14CPythonRunner(
+            roots: [fixture.manager.path: M14CUVRoot(
+                toolDir: fixture.toolDir.path, binDir: fixture.binDir.path
+            )],
+            curlBody: m14cResponse(m14cPayload([m14cFile("9.9.9")]))
+        )
+        let result = try #require(await m14cRun(
+            subjects: [try fixture.subject(bannerVersion: "0.85.0")],
+            fixture: fixture,
+            runner: runner,
+            mode: .checkUpdates
+        ).first)
+        #expect(result.status == .unknown(installed: Version(version), reason: expected))
+        #expect(runner.curlCount == 0)
+    }
+}
+
+@Test func m14cSamePathSelectedCopyReplacementRefusesBeforePublication() async throws {
+    let fixture = try M14CPythonFixture("same-path")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let runner = M14CPythonRunner(
+        roots: [fixture.manager.path: M14CUVRoot(
+            toolDir: fixture.toolDir.path, binDir: fixture.binDir.path
+        )],
+        curlBody: m14cResponse(m14cPayload([m14cFile("9.9.9")])),
+        onCurl: {
+            // Replace the selected shim at the same lexical path with a regular copy. The inode
+            // and fingerprint necessarily change.
+            try? FileManager.default.removeItem(at: fixture.entry)
+            try? FileManager.default.copyItem(at: fixture.script, to: fixture.entry)
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o755], ofItemAtPath: fixture.entry.path
+            )
+        }
+    )
+    let result = try #require(await m14cRun(
+        subjects: [try fixture.subject(bannerVersion: "0.85.0")],
+        fixture: fixture,
+        runner: runner,
+        mode: .checkUpdates
+    ).first)
+    #expect(result.status == .unknown(
+        installed: Version("0.85.0"), reason: .identityUnverified
+    ))
+    #expect(!FileManager.default.fileExists(atPath: m14cCacheURL(fixture).path))
+}
+
+@Test func m14cProofDriftBeforeRequestAndAfterAwaitNeverPublishesOrWrites() async throws {
+    let before = try M14CPythonFixture("drift-before")
+    defer { try? FileManager.default.removeItem(at: before.root) }
+    let beforeRunner = M14CPythonRunner(
+        roots: [before.manager.path: M14CUVRoot(
+            toolDir: before.toolDir.path, binDir: before.binDir.path
+        )],
+        curlBody: m14cResponse(m14cPayload([m14cFile("9.9.9")]))
+    )
+    let beforeResult = try #require(await PythonOwnershipProbeTestHooks.$onBeforeFinalRevalidation.withValue({
+        try? m14cWrite(before.envRoot.appendingPathComponent("uv-receipt.toml"), "not toml [")
+    }) {
+        await m14cRun(
+            subjects: [try before.subject(bannerVersion: "0.85.0")],
+            fixture: before,
+            runner: beforeRunner,
+            mode: .checkUpdates
+        ).first
+    })
+    #expect(beforeResult.status == .unknown(
+        installed: Version("0.85.0"), reason: .identityUnverified
+    ))
+    #expect(beforeRunner.curlCount == 0)
+
+    let after = try M14CPythonFixture("drift-after")
+    defer { try? FileManager.default.removeItem(at: after.root) }
+    let afterRunner = M14CPythonRunner(
+        roots: [after.manager.path: M14CUVRoot(
+            toolDir: after.toolDir.path, binDir: after.binDir.path
+        )],
+        curlBody: m14cResponse(m14cPayload([m14cFile("9.9.9")])),
+        onCurl: {
+            try? m14cWrite(after.envRoot.appendingPathComponent("uv-receipt.toml"), "not toml [")
+        }
+    )
+    let afterResult = try #require(await m14cRun(
+        subjects: [try after.subject(bannerVersion: "0.85.0")],
+        fixture: after,
+        runner: afterRunner,
+        mode: .checkUpdates
+    ).first)
+    #expect(afterResult.status == .unknown(
+        installed: Version("0.85.0"), reason: .identityUnverified
+    ))
+    #expect(afterRunner.curlCount == 1)
+    #expect(!FileManager.default.fileExists(atPath: m14cCacheURL(after).path))
+}
+
+@Test func m14cIndeterminateFetchDoesNotPersistOrPreventAnotherCheck() async throws {
+    let fixture = try M14CPythonFixture("indeterminate-retry")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let runner = M14CPythonRunner(
+        roots: [fixture.manager.path: M14CUVRoot(
+            toolDir: fixture.toolDir.path, binDir: fixture.binDir.path
+        )],
+        curlBody: m14cResponse(m14cPayload([
+            m14cFile("0.86.2", requires: ">=3.10"),
+            m14cFile("0.87.0", requires: "invalid https://example.invalid/not-a-specifier"),
+        ]))
+    )
+    let subject = try fixture.subject()
+    for _ in 0..<2 {
+        let result = try #require(await m14cRun(
+            subjects: [subject], fixture: fixture, runner: runner, mode: .checkUpdates
+        ).first)
+        #expect(result.status == .unknown(installed: Version("0.85.0"), reason: .metadataInvalid))
+    }
+    #expect(runner.curlCount == 2)
+    let cache = PyPIUpdateMetadataCache(updateCacheURL: m14cCacheURL(fixture), now: { .distantPast })
+    #expect(!FileManager.default.fileExists(atPath: cache.fileURL.path))
+}
+
+@Test func m14cReplacementAfterFirstProofRefusesBeforeCacheOrRequest() async throws {
+    let fixture = try M14CPythonFixture("pre-io-drift")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let runner = M14CPythonRunner(
+        roots: [fixture.manager.path: M14CUVRoot(
+            toolDir: fixture.toolDir.path, binDir: fixture.binDir.path
+        )],
+        curlBody: m14cResponse(m14cPayload([m14cFile("0.86.2")]))
+    )
+    let replacement = try Data(contentsOf: fixture.script)
+    let script = fixture.script
+    let didReplace = M14CValueBox(false)
+    let result = try #require(await UpdateProbeCoordinator.run(
+        subjects: [try fixture.subject(bannerVersion: "0.85.0")],
+        environment: fixture.environment,
+        mode: .checkUpdates,
+        runner: runner,
+        cacheURL: m14cCacheURL(fixture),
+        currentDirectory: fixture.root.path,
+        now: {
+            if runner.uvRootQueryCount == 2, !didReplace.value {
+                do {
+                    try replacement.write(to: script, options: .atomic)
+                    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+                    didReplace.value = true
+                } catch {}
+            }
+            return Date(timeIntervalSince1970: 1_800_000_000)
+        },
+        uptime: { 0 }
+    ).first)
+    #expect(didReplace.value)
+    #expect(result.status == .unknown(installed: Version("0.85.0"), reason: .identityUnverified))
+    #expect(runner.curlCount == 0)
+}
+
+@Test func m14cRefreshBypassesCacheAndFailedRefreshKeepsOldFacts() async throws {
+    let fixture = try M14CPythonFixture("refresh")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let body = m14cPayload([m14cFile("0.86.2")])
+    let runner = M14CPythonRunner(
+        roots: [fixture.manager.path: M14CUVRoot(
+            toolDir: fixture.toolDir.path, binDir: fixture.binDir.path
+        )],
+        curlBody: m14cResponse(body)
+    )
+    _ = await m14cRun(
+        subjects: [try fixture.subject(bannerVersion: "0.85.0")],
+        fixture: fixture,
+        runner: runner,
+        mode: .checkUpdates
+    )
+    let refreshed = try #require(await m14cRun(
+        subjects: [try fixture.subject(bannerVersion: "0.85.0")],
+        fixture: fixture,
+        runner: runner,
+        mode: .refresh
+    ).first)
+    #expect(refreshed.provenance == .freshProbe(observedAt: Date(timeIntervalSince1970: 1_800_000_000)))
+    #expect(runner.curlCount == 2)
+
+    let failing = M14CPythonRunner(
+        roots: [fixture.manager.path: M14CUVRoot(
+            toolDir: fixture.toolDir.path, binDir: fixture.binDir.path
+        )],
+        curlFailure: .timedOut
+    )
+    let failed = try #require(await m14cRun(
+        subjects: [try fixture.subject(bannerVersion: "0.85.0")],
+        fixture: fixture,
+        runner: failing,
+        mode: .refresh
+    ).first)
+    #expect(failed.status == .unknown(
+        installed: Version("0.85.0"), reason: .queryTimedOut
+    ))
+    let cache = PyPIUpdateMetadataCache(
+        updateCacheURL: m14cCacheURL(fixture),
+        now: { Date(timeIntervalSince1970: 1_800_000_000) }
+    )
+    #expect(cache.lookup(project: "aider-chat", interpreter: "3.15.2") != nil)
+}
+
+@Test func m14cTTLExpiryForcesALiveQuery() async throws {
+    let fixture = try M14CPythonFixture("ttl")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let body = m14cPayload([m14cFile("0.86.2")])
+    let runner = M14CPythonRunner(
+        roots: [fixture.manager.path: M14CUVRoot(
+            toolDir: fixture.toolDir.path, binDir: fixture.binDir.path
+        )],
+        curlBody: m14cResponse(body)
+    )
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    _ = await m14cRun(
+        subjects: [try fixture.subject(bannerVersion: "0.85.0")],
+        fixture: fixture,
+        runner: runner,
+        mode: .checkUpdates,
+        now: start
+    )
+    #expect(runner.curlCount == 1)
+    let expired = start.addingTimeInterval(PyPIUpdateMetadataCache.ttl)
+    _ = await m14cRun(
+        subjects: [try fixture.subject(bannerVersion: "0.85.0")],
+        fixture: fixture,
+        runner: runner,
+        mode: .checkUpdates,
+        now: expired
+    )
+    #expect(runner.curlCount == 2)
+}
+
+@Test func m14cDistinctInterpreterSpellingsUseDistinctCacheKeys() async throws {
+    let first = try M14CPythonFixture("alias-a", interpreterVersion: "3.15.2")
+    let second = try M14CPythonFixture("alias-b", interpreterVersion: "3.15.2.0")
+    let third = try M14CPythonFixture("alias-c", interpreterVersion: "3.15.2rc1")
+    defer {
+        try? FileManager.default.removeItem(at: first.root)
+        try? FileManager.default.removeItem(at: second.root)
+        try? FileManager.default.removeItem(at: third.root)
+    }
+    let sharedCache = first.root.appendingPathComponent("update-metadata-v1.json")
+    let body = m14cPayload([m14cFile("0.86.2")])
+    let firstRunner = M14CPythonRunner(
+        roots: [first.manager.path: M14CUVRoot(
+            toolDir: first.toolDir.path, binDir: first.binDir.path
+        )],
+        curlBody: m14cResponse(body)
+    )
+    let firstResults = await UpdateProbeCoordinator.run(
+        subjects: [try first.subject(id: "aider-a", bannerVersion: "0.85.0")],
+        environment: first.environment,
+        mode: .checkUpdates,
+        runner: firstRunner,
+        cacheURL: sharedCache,
+        currentDirectory: first.root.path,
+        now: { Date(timeIntervalSince1970: 1_800_000_000) },
+        uptime: { 0 }
+    )
+    #expect(firstResults.first?.status.isVerifiedComparison == true)
+    #expect(firstRunner.curlCount == 1)
+
+    let secondRunner = M14CPythonRunner(
+        roots: [second.manager.path: M14CUVRoot(
+            toolDir: second.toolDir.path, binDir: second.binDir.path
+        )],
+        curlBody: m14cResponse(body)
+    )
+    let secondResults = await UpdateProbeCoordinator.run(
+        subjects: [try second.subject(id: "aider-b", bannerVersion: "0.85.0")],
+        environment: second.environment,
+        mode: .checkUpdates,
+        runner: secondRunner,
+        cacheURL: sharedCache,
+        currentDirectory: second.root.path,
+        now: { Date(timeIntervalSince1970: 1_800_000_000) },
+        uptime: { 0 }
+    )
+    #expect(secondResults.first?.status.isVerifiedComparison == true)
+    #expect(secondRunner.curlCount == 1)
+
+    let thirdRunner = M14CPythonRunner(
+        roots: [third.manager.path: M14CUVRoot(
+            toolDir: third.toolDir.path, binDir: third.binDir.path
+        )],
+        curlBody: m14cResponse(body)
+    )
+    let thirdResults = await UpdateProbeCoordinator.run(
+        subjects: [try third.subject(id: "aider-c", bannerVersion: "0.85.0")],
+        environment: third.environment,
+        mode: .checkUpdates,
+        runner: thirdRunner,
+        cacheURL: sharedCache,
+        currentDirectory: third.root.path,
+        now: { Date(timeIntervalSince1970: 1_800_000_000) },
+        uptime: { 0 }
+    )
+    #expect(thirdResults.first?.status.isVerifiedComparison == true)
+    #expect(thirdRunner.curlCount == 1)
+
+    let cache = PyPIUpdateMetadataCache(
+        updateCacheURL: sharedCache,
+        now: { Date(timeIntervalSince1970: 1_800_000_000) }
+    )
+    #expect(cache.lookup(project: "aider-chat", interpreter: "3.15.2") != nil)
+    #expect(cache.lookup(project: "aider-chat", interpreter: "3.15.2.0") != nil)
+    #expect(cache.lookup(project: "aider-chat", interpreter: "3.15.2rc1") != nil)
+}
+
+@Test func m14cPerSubjectSharedMetadataUsesOneQuery() async throws {
+    let fixture = try M14CPythonFixture("shared")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let runner = M14CPythonRunner(
+        roots: [fixture.manager.path: M14CUVRoot(
+            toolDir: fixture.toolDir.path, binDir: fixture.binDir.path
+        )],
+        curlBody: m14cResponse(m14cPayload([m14cFile("0.86.2")]))
+    )
+    let results = await m14cRun(
+        subjects: [
+            try fixture.subject(id: "aider-old", bannerVersion: "0.85.0"),
+            try fixture.subject(id: "aider-new", bannerVersion: "0.85.0"),
+        ],
+        fixture: fixture,
+        runner: runner,
+        mode: .checkUpdates
+    )
+    #expect(runner.curlCount == 1)
+    #expect(results[0].status == .updateAvailable(
+        installed: Version("0.85.0"), latest: Version("0.86.2")
+    ))
+    #expect(results[1].status == results[0].status)
+    #expect(results[1].provenance == .freshProbe(observedAt: Date(timeIntervalSince1970: 1_800_000_000)))
+}
+
+@Test func m14cR12InterpreterCompatibilityFixture() async throws {
+    let old = try M14CPythonFixture(
+        "r12-old", interpreterVersion: "3.12.0", metadataVersion: "0.85.0"
+    )
+    let current = try M14CPythonFixture(
+        "r12-current", interpreterVersion: "3.15.2", metadataVersion: "0.86.2"
+    )
+    defer {
+        try? FileManager.default.removeItem(at: old.root)
+        try? FileManager.default.removeItem(at: current.root)
+    }
+    let body = m14cPayload([
+        m14cFile("0.86.2", requires: ">=3.10"),
+        m14cFile("0.87.0", requires: ">=3.99"),
+    ])
+    let oldRunner = M14CPythonRunner(
+        roots: [old.manager.path: M14CUVRoot(
+            toolDir: old.toolDir.path, binDir: old.binDir.path
+        )],
+        curlBody: m14cResponse(body)
+    )
+    let oldResult = try #require(await m14cRun(
+        subjects: [try old.subject(bannerVersion: "0.85.0")],
+        fixture: old,
+        runner: oldRunner,
+        mode: .checkUpdates
+    ).first)
+    #expect(oldResult.status == .updateAvailable(
+        installed: Version("0.85.0"), latest: Version("0.86.2")
+    ))
+
+    let currentRunner = M14CPythonRunner(
+        roots: [current.manager.path: M14CUVRoot(
+            toolDir: current.toolDir.path, binDir: current.binDir.path
+        )],
+        curlBody: m14cResponse(body)
+    )
+    let currentResult = try #require(await m14cRun(
+        subjects: [try current.subject(bannerVersion: "0.86.2")],
+        fixture: current,
+        runner: currentRunner,
+        mode: .checkUpdates
+    ).first)
+    #expect(currentResult.status == .unknown(
+        installed: Version("0.86.2"), reason: .pythonInterpreterIncompatible
+    ))
+}
+
+@Test func m14cAggregateBudgetClipsProofAndRequestAndStopsBeforePublication() async throws {
+    let fixture = try M14CPythonFixture("budget")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let exhaustedClock = M14CValueBox<UInt64>(0)
+    let exhaustedRunner = M14CPythonRunner(
+        roots: [fixture.manager.path: M14CUVRoot(
+            toolDir: fixture.toolDir.path, binDir: fixture.binDir.path
+        )],
+        curlBody: m14cResponse(m14cPayload([m14cFile("0.86.2")])),
+        onUVRootQuery: { count in
+            if count == 2 { exhaustedClock.value = 60_000_000_000 }
+        }
+    )
+    let exhausted = try #require(await m14cRun(
+        subjects: [try fixture.subject(bannerVersion: "0.85.0")],
+        fixture: fixture,
+        runner: exhaustedRunner,
+        mode: .checkUpdates,
+        uptime: { exhaustedClock.value }
+    ).first)
+    #expect(exhausted.status == .unknown(
+        installed: Version("0.85.0"), reason: .budgetExhausted
+    ))
+    #expect(exhaustedRunner.curlCount == 0)
+    #expect(!FileManager.default.fileExists(atPath: m14cCacheURL(fixture).path))
+
+    let clippedClock = M14CValueBox<UInt64>(0)
+    let clippedRunner = M14CPythonRunner(
+        roots: [fixture.manager.path: M14CUVRoot(
+            toolDir: fixture.toolDir.path, binDir: fixture.binDir.path
+        )],
+        curlBody: m14cResponse(m14cPayload([m14cFile("0.86.2")])),
+        onUVRootQuery: { count in
+            if count == 2 { clippedClock.value = 55_000_000_000 }
+        }
+    )
+    _ = await m14cRun(
+        subjects: [try fixture.subject(bannerVersion: "0.85.0")],
+        fixture: fixture,
+        runner: clippedRunner,
+        mode: .checkUpdates,
+        uptime: { clippedClock.value }
+    )
+    let curlCall = try #require(clippedRunner.calls.first { $0.path == "/usr/bin/curl" })
+    #expect(curlCall.timeout <= 5.0)
+    #expect(curlCall.timeout > 0)
+}
+
+@Test func m14cCancellationLeavesNoLatePublicationAndReleasesTheStage() async throws {
+    let fixture = try M14CPythonFixture("cancel")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let entered = OneShotSignal()
+    let release = OneShotSignal()
+    let runner = M14CPythonRunner(
+        roots: [fixture.manager.path: M14CUVRoot(
+            toolDir: fixture.toolDir.path, binDir: fixture.binDir.path
+        )],
+        curlBody: m14cResponse(m14cPayload([m14cFile("0.86.2")])),
+        holdCurlEntered: entered,
+        holdCurlRelease: release
+    )
+    let subject = try fixture.subject(bannerVersion: "0.85.0")
+    let task = Task {
+        await m14cRun(subjects: [subject], fixture: fixture, runner: runner, mode: .checkUpdates)
+    }
+    await entered.wait()
+    task.cancel()
+    await release.signal()
+    let results = await task.value
+    #expect(results.first?.status == .unknown(
+        installed: Version("0.85.0"), reason: .probeFailed
+    ))
+    #expect(!FileManager.default.fileExists(atPath: m14cCacheURL(fixture).path))
+
+    // The next run must be admitted after the cancelled stage releases its permit.
+    let secondRunner = M14CPythonRunner(
+        roots: [fixture.manager.path: M14CUVRoot(
+            toolDir: fixture.toolDir.path, binDir: fixture.binDir.path
+        )],
+        curlBody: m14cResponse(m14cPayload([m14cFile("0.86.2")]))
+    )
+    let second = try #require(await m14cRun(
+        subjects: [try fixture.subject(bannerVersion: "0.85.0")],
+        fixture: fixture,
+        runner: secondRunner,
+        mode: .checkUpdates
+    ).first)
+    #expect(second.status == .updateAvailable(
+        installed: Version("0.85.0"), latest: Version("0.86.2")
+    ))
+}
+
+@Test func m14cClearRemovesFourDocumentsAndNextCheckMisses() async throws {
+    let fixture = try M14CPythonFixture("clear")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let cacheURL = m14cCacheURL(fixture)
+    let npm = NpmUpdateMetadataCache(updateCacheURL: cacheURL, now: { now }).fileURL
+    let cask = CaskUpdateMetadataCache(updateCacheURL: cacheURL, now: { now }).fileURL
+    let pypi = PyPIUpdateMetadataCache(updateCacheURL: cacheURL, now: { now }).fileURL
+    let sentinel = fixture.root.appendingPathComponent("sentinel.json")
+    for url in [cacheURL, npm, cask, pypi, sentinel] {
+        try Data("{}".utf8).write(to: url)
+    }
+    let report = await UpdateProbeCoordinator.clearCachedMetadata(
+        cacheURL: cacheURL, now: { now }
+    )
+    #expect(report.isComplete)
+    #expect(report.cleared == 4)
+    #expect(FileManager.default.fileExists(atPath: sentinel.path))
+    let runner = M14CPythonRunner(
+        roots: [fixture.manager.path: M14CUVRoot(
+            toolDir: fixture.toolDir.path, binDir: fixture.binDir.path
+        )],
+        curlBody: m14cResponse(m14cPayload([m14cFile("0.86.2")]))
+    )
+    let result = try #require(await m14cRun(
+        subjects: [try fixture.subject(bannerVersion: "0.85.0")],
+        fixture: fixture,
+        runner: runner,
+        mode: .checkUpdates
+    ).first)
+    #expect(result.provenance == .freshProbe(observedAt: now))
+    #expect(runner.curlCount == 1)
+}
+
+@Test func m14cMixedCaskPythonFallsBackToPythonOnCaskLayoutRefusal() async throws {
+    let fixture = try M14CPythonFixture("mixed")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let prefix = fixture.root.appendingPathComponent("brew-prefix", isDirectory: true)
+    let caskroom = prefix.appendingPathComponent("MissingCaskroom", isDirectory: true)
+    let brew = prefix.appendingPathComponent("bin/brew")
+    try m14cWriteExecutable(brew, "#!/bin/sh\nexit 0\n")
+    let runner = M14CPythonRunner(
+        roots: [fixture.manager.path: M14CUVRoot(
+            toolDir: fixture.toolDir.path, binDir: fixture.binDir.path
+        )],
+        curlBody: m14cResponse(m14cPayload([m14cFile("0.86.2")])),
+        additional: { _, arguments in
+            switch arguments {
+            case ["--prefix"]: return .success(Data((prefix.path + "\n").utf8))
+            case ["--caskroom"]: return .success(Data((caskroom.path + "\n").utf8))
+            default: return .failure(.spawnFailure)
+            }
+        }
+    )
+    let subject = try fixture.subject(
+        packages: [(.homebrewCask, "aider"), (.uvTool, "aider-chat")],
+        source: "npm",
+        bannerVersion: "0.85.0"
+    )
+    let environment = ShellEnvironment(
+        shellPath: "/bin/zsh",
+        pathEntries: [prefix.appendingPathComponent("bin").path, fixture.managerDir.path],
+        pathJoined: "\(prefix.appendingPathComponent("bin").path):\(fixture.managerDir.path)",
+        raw: ["PATH": "\(prefix.appendingPathComponent("bin").path):\(fixture.managerDir.path)"],
+        isDegraded: false
+    )
+    let directSubject = try fixture.subject(id: "direct-aider")
+    let results = await m14cRun(
+        subjects: [subject, directSubject], fixture: fixture, runner: runner, mode: .checkUpdates,
+        environment: environment
+    )
+    let result = try #require(results.first)
+    #expect(result.status == .updateAvailable(
+        installed: Version("0.85.0"), latest: Version("0.86.2")
+    ))
+    #expect(result.pythonContext?.manager == .uvTool)
+    #expect(results[1].status == result.status)
+    #expect(runner.curlCount == 1)
+    let beforePyPI = runner.calls.prefix { $0.path != "/usr/bin/curl" }
+    // The mixed candidate's cask-first preflight and fresh proof precede the direct candidate.
+    #expect(beforePyPI.filter { $0.path == brew.path && $0.arguments == ["--prefix"] }.count == 2)
+}
+
+@Test func m14cMixedCaskPythonNonLayoutRefusalRemainsNeutral() async throws {
+    let fixture = try M14CPythonFixture("mixed-refusal")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    // Select an executable inside the prefix but outside the Caskroom; the cask proof refuses with
+    // a reason that must not fall through to Python.
+    let prefix = fixture.root.appendingPathComponent("brew-prefix", isDirectory: true)
+    let selected = prefix.appendingPathComponent("bin/aider")
+    try m14cWriteExecutable(selected, "#!/bin/sh\nexit 0\n")
+    let brew = prefix.appendingPathComponent("bin/brew")
+    try m14cWriteExecutable(brew, "#!/bin/sh\nexit 0\n")
+    let caskroom = prefix.appendingPathComponent("Caskroom", isDirectory: true)
+    try FileManager.default.createDirectory(at: caskroom, withIntermediateDirectories: true)
+    let runner = M14CPythonRunner(
+        roots: [fixture.manager.path: M14CUVRoot(
+            toolDir: fixture.toolDir.path, binDir: fixture.binDir.path
+        )],
+        curlBody: m14cResponse(m14cPayload([m14cFile("0.86.2")])),
+        additional: { _, arguments in
+            switch arguments {
+            case ["--prefix"]: return .success(Data((prefix.path + "\n").utf8))
+            case ["--caskroom"]: return .success(Data((caskroom.path + "\n").utf8))
+            case ["info", "--json=v2", "--cask", "aider"]:
+                return .success(Data(#"{"formulae":[],"casks":[{"token":"aider","full_token":"aider","installed":null}]}"#.utf8))
+            default: return .failure(.spawnFailure)
+            }
+        }
+    )
+    let subject = try fixture.subject(
+        packages: [(.homebrewCask, "aider"), (.uvTool, "aider-chat")],
+        bannerVersion: "0.85.0"
+    )
+    let environment = ShellEnvironment(
+        shellPath: "/bin/zsh",
+        pathEntries: [prefix.appendingPathComponent("bin").path, fixture.managerDir.path],
+        pathJoined: "\(prefix.appendingPathComponent("bin").path):\(fixture.managerDir.path)",
+        raw: ["PATH": "\(prefix.appendingPathComponent("bin").path):\(fixture.managerDir.path)"],
+        isDegraded: false
+    )
+    let result = try #require(await m14cRun(
+        subjects: [subject], fixture: fixture, runner: runner, mode: .checkUpdates,
+        environment: environment
+    ).first)
+    #expect(!result.status.isVerifiedComparison)
+    #expect(result.pythonContext == nil)
+    #expect(runner.curlCount == 0)
+}
+
+@Test func m14cMixedCaskPythonVerifiedCaskKeepsCaskPathAndNeverQueriesPyPI() async throws {
+    let fixture = try M14CPythonFixture("mixed-cask-positive")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let prefix = fixture.root.appendingPathComponent("brew-prefix", isDirectory: true)
+    let caskroom = prefix.appendingPathComponent("Caskroom", isDirectory: true)
+    let versionDirectory = caskroom.appendingPathComponent("aider/1.0.0", isDirectory: true)
+    let staged = versionDirectory.appendingPathComponent("bin/aider")
+    try m14cWriteExecutable(staged, "#!/bin/sh\nexit 0\n")
+    let selected = prefix.appendingPathComponent("bin/aider")
+    try FileManager.default.createDirectory(
+        at: selected.deletingLastPathComponent(), withIntermediateDirectories: true
+    )
+    try FileManager.default.createSymbolicLink(
+        atPath: selected.path, withDestinationPath: staged.path
+    )
+    let brew = prefix.appendingPathComponent("bin/brew")
+    try m14cWriteExecutable(brew, "#!/bin/sh\nexit 0\n")
+    let info = #"{"formulae":[],"casks":[{"token":"aider","full_token":"aider","tap":"homebrew/cask","version":"1.0.0","installed":"1.0.0","old_tokens":[],"auto_updates":false,"pinned":false,"outdated":false,"disabled":false}]}"#
+    let runner = M14CPythonRunner(
+        roots: [:],
+        curlBody: m14cResponse(m14cPayload([m14cFile("0.86.2")])),
+        additional: { _, arguments in
+            switch arguments {
+            case ["--prefix"]: return .success(Data((prefix.path + "\n").utf8))
+            case ["--caskroom"]: return .success(Data((caskroom.path + "\n").utf8))
+            case ["info", "--json=v2", "--cask", "aider"]: return .success(Data(info.utf8))
+            case ["list", "--verbose", "--cask", "aider"]:
+                return .success(Data((staged.path + "\n").utf8))
+            case ["outdated", "--json=v2", "--cask"]:
+                return .success(Data(#"{"formulae":[],"casks":[]}"#.utf8))
+            default: return .failure(.spawnFailure)
+            }
+        }
+    )
+    let subject = UpdateProbeSubject(
+        definition: try fixture.definition(packages: [
+            (.homebrewCask, "aider"), (.uvTool, "aider-chat")
+        ]),
+        diagnostic: fixture.diagnostic(
+            source: "standalone", bannerVersion: "1.0.0", entryPath: selected.path
+        )
+    )
+    let environment = ShellEnvironment(
+        shellPath: "/bin/zsh",
+        pathEntries: [prefix.appendingPathComponent("bin").path, fixture.managerDir.path],
+        pathJoined: "\(prefix.appendingPathComponent("bin").path):\(fixture.managerDir.path)",
+        raw: ["PATH": "\(prefix.appendingPathComponent("bin").path):\(fixture.managerDir.path)"],
+        isDegraded: false
+    )
+    let result = try #require(await m14cRun(
+        subjects: [subject], fixture: fixture, runner: runner, mode: .checkUpdates,
+        environment: environment
+    ).first)
+    #expect(result.caskToken == "aider")
+    #expect(result.pythonContext == nil, "result=\(result)")
+    #expect(result.status == .upToDate(
+        installed: Version("1.0.0"), latest: Version("1.0.0")
+    ))
+    #expect(runner.curlCount == 0)
 }
