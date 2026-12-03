@@ -43,7 +43,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Prepare receipt runner and count verifier
+      - name: Prepare receipt runner
         shell: bash
         run: |
           set -euo pipefail
@@ -88,6 +88,10 @@ jobs:
           RUNNER
           chmod +x "$RUNNER_TEMP/run_gate.sh"
 
+      - name: Write the Swift and packaging count verifier
+        shell: bash
+        run: |
+          set -euo pipefail
           # Generated per run into runner temp (NOT a repository script). Validates executed and
           # skipped counts for count-bearing gates and writes a metrics JSON per gate.
           # Exit 0 = verification passed; 1 = count/skip evidence failed; 2 = unusable input.
@@ -467,6 +471,11 @@ jobs:
           VERIFIER
           chmod +x "$RUNNER_TEMP/verify_counts.py"
 
+      - name: Record the build runner toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          RECEIPTS="$RUNNER_TEMP/receipts"
           {
             echo "github_repository: $GITHUB_REPOSITORY"
             echo "github_ref: $GITHUB_REF"
@@ -749,7 +758,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Prepare M14 receipts, gate recorder and toolchain record
+      - name: Prepare the M14 receipt runner
         shell: bash
         run: |
           set -euo pipefail
@@ -784,6 +793,11 @@ jobs:
           RECORDER
           chmod +x "$RUNNER_TEMP/record_gate.sh"
 
+      # Keep the generated verifier split at a function boundary to fit GitHub's run-step limit.
+      - name: Write the M14 fixture evidence verifier
+        shell: bash
+        run: |
+          set -euo pipefail
           # Generated per run into runner temp (NOT a repository script). Fail-closed verification:
           # every producer exit, the pinned uv provenance, the loopback-only fixture evidence, the
           # four per-tool mutations and the host check floor are re-derived from retained bytes.
@@ -1158,6 +1172,13 @@ jobs:
               return observed, observed_base
 
 
+          VERIFIER
+
+      - name: Complete the M14 verifier and record the toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat >> "$RUNNER_TEMP/verify_m14.py" <<'VERIFIER'
           def check_packaged_grants(report, registry):
               document = report.json_at(registry, "packaged registry")
               detectors = document.get("detectors") if isinstance(document, dict) else None
