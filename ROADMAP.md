@@ -8,6 +8,14 @@ Execution update: 2026-11-19. M11 is delivered to `main` by [PR #2](https://gith
 
 Execution update: 2026-11-27. M13 is delivered to `main` by [PR #4](https://github.com/Hazem-Samak/agent-lens/pull/4) at `37bf2f4` (2026-11-27); hosted CI [run 45968760057](https://github.com/Hazem-Samak/agent-lens/actions/runs/45968760057) passed at that SHA. M13-A through M13-H and the combined Homebrew gate are delivered: 888 Swift tests (726 Core + 162 AppSupport), 21 guard fixtures, 9 packaging checks, and all seven hosted gates at the exact SHA. The owner review of the merged candidate corrected the README and `docs/CONTRIBUTING.md` truthfulness defects, the milestone-wide `git diff --check` gate, and the restored capability-matrix document assertion in `1312650`, and ratified three allow-list deviations in writing; no product source changed in that correction. The milestone branch `milestone/m13-homebrew` was deleted after the merge. No public release is authorized.
 
+Execution update: 2026-12-03. M14 (Python tool support) spans A–H on
+`milestone/m14-python`. H combines the catalogue grants and hosted CI gate. G's independent disposable evidence observed 1,046 Swift tests (862 Core +
+184 AppSupport), 10 packaging checks, 124/124 Python fixture checks and 95/95 Swift host checks,
+four real uv mutations at exit 0, and zero upstream index connections. `aider` and `hermes` now
+carry the two separately authorized uv grants beside their existing Homebrew grants; pip stays
+read-only and the CLI stays mutation-free. The pull request delivers the combined milestone for review. Verify hosted CI at the submitted
+SHA before merge. Merge and release require separate owner decisions.
+
 This revision supersedes the previous **future execution order**, not completed work or acceptance evidence. M0–M9 remain delivered as recorded; M10-A/B/C/D were accepted on `codex/m10-npm-management` and are delivered to `main`. Accepted M10-B implementation is `72ffb1e`; M10-C is `fff287d`; M10-D is `308b7d2`, with R2 corrections on the merged head. PR #1 was merged on 2026-11-08 at merge commit `65f7a82` after the owner-authorized R2 corrections and two self-reviews; hosted CI passed at that exact SHA. The merge is recorded on PR #1 and in the repository history. See [M10-B acceptance](walkthroughs/M10-B-acceptance.md) and [M10-C acceptance](walkthroughs/M10-C-implementation.md).
 
 Authority: [product scope](AGENT_LENS_SCOPE.md), [settled decisions](DECISIONS.md), and [milestone status](briefs/README.md). Historical briefs and walkthroughs are immutable evidence; this file is the living plan.
@@ -262,8 +270,15 @@ separate owner decision. An optional diagnostic beta
 (section 7) is a separate decision and does not replace M19. Public contribution invitations remain
 a separate owner decision. The license is MIT (D-023). No public release is authorized.
 
-**Next product milestone is M14 — Python tool support** (section 4): uv-installed tools are
-recognized and manageable, and supported pip installations show accurate environment/package
-details and safe guidance. It depends on M13, which is now delivered. M14 is **not authorized**:
-starting it needs a separate owner go-ahead, a master plan, and an implementer selection, and any
-release remains a separate owner decision.
+**M14 — Python tool support.** Its master plan
+was frozen on `milestone/m14-python` (branch base `main` at `882afd3`; plan `briefs/M14-plan.md`;
+rulings R1–R16). M14-A's original blanket PASS was superseded by a dated supplement; B–G are
+accepted, with G accepted at `c6f90db` and the
+[M14-G walkthrough](walkthroughs/M14-python-acceptance.md) recording all four disposable
+confirmations. M14-H combines the catalogue grants and hosted CI gate. The four separately
+authorized and independently accepted uv grants apply to `aider` and `hermes`.
+
+Pip and pipx support provides read-only diagnostics and guidance. The CLI exposes diagnostics.
+The observed standalone `hermes` wrapper remains informational because it lacks a uv receipt.
+PyPI queries require affirmative public-index evidence. The next product milestone is M15 — Cargo tool support (section 4),
+which also needs a separate owner go-ahead before dispatch.

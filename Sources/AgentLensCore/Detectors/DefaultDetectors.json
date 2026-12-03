@@ -147,7 +147,7 @@
         { "manager": "uvTool", "name": "hermes-agent" },
         { "manager": "pip", "name": "hermes-agent" }
       ],
-      "acceptedOperations": ["homebrewFormulaUpdate", "homebrewFormulaUninstall"],
+      "acceptedOperations": ["homebrewFormulaUpdate", "homebrewFormulaUninstall", "uvToolUpdate", "uvToolUninstall"],
       "informationURL": "https://hermes-agent.nousresearch.com/docs/getting-started/installation",
       "uninstallInstructionsURL": "https://hermes-agent.nousresearch.com/docs/getting-started/updating#uninstalling",
       "versionQuery": {
@@ -171,7 +171,7 @@
         { "manager": "uvTool", "name": "aider-chat" },
         { "manager": "pip", "name": "aider-chat" }
       ],
-      "acceptedOperations": ["homebrewFormulaUpdate", "homebrewFormulaUninstall"],
+      "acceptedOperations": ["homebrewFormulaUpdate", "homebrewFormulaUninstall", "uvToolUpdate", "uvToolUninstall"],
       "informationURL": "https://aider.chat/docs/install.html",
       "versionQuery": {
         "arguments": ["--version"],

@@ -616,9 +616,9 @@ private let distinctDecoyRegistry = #"""
     #expect(outcome == .absent)
 }
 
-// MARK: - M14-E Python declarations are read-only candidates
+// MARK: - M14-E Python declarations are candidates; M14-H adds the two accepted uv grants
 
-@Test func bundledRegistryDeclaresReadOnlyPythonCandidatesOnlyForAiderAndHermes() throws {
+@Test func bundledRegistryDeclaresPythonCandidatesOnlyForAiderAndHermes() throws {
     let definitions = try DetectorRegistry.loadDefault()
 
     // Aider and Hermes are the only entries with a Python candidate, and each dictionary order is
@@ -662,18 +662,28 @@ private let distinctDecoyRegistry = #"""
         )
     }
 
-    // The whole bundled catalogue stays read-only for Python: no Python operation is granted, and
-    // the existing Homebrew grants on both rows are preserved.
+    // The whole bundled catalogue stays read-only for pip: no pip operation is granted, and
+    // M14-H's only Python grants are the two accepted uv operations on hermes and aider.
     for definition in definitions {
         #expect(
-            !definition.acceptedOperations.contains {
-                $0.rawValue.hasPrefix("uvTool") || $0.rawValue.hasPrefix("pip")
-            },
-            "\(definition.id) must not carry a Python accepted operation in M14-E"
+            !definition.acceptedOperations.contains { $0.rawValue.hasPrefix("pip") },
+            "\(definition.id) must not carry a pip accepted operation"
         )
+        if definition.id != "hermes" && definition.id != "aider" {
+            #expect(
+                !definition.acceptedOperations.contains { $0.rawValue.hasPrefix("uvTool") },
+                "\(definition.id) must not carry a uvTool accepted operation"
+            )
+        }
     }
-    #expect(hermes.acceptedOperations == [.homebrewFormulaUpdate, .homebrewFormulaUninstall])
-    #expect(aider.acceptedOperations == [.homebrewFormulaUpdate, .homebrewFormulaUninstall])
+    // Exactly the four owner-authorized, independently accepted M14-H grants; the existing
+    // Homebrew grants are preserved beside them.
+    #expect(hermes.acceptedOperations == [
+        .homebrewFormulaUpdate, .homebrewFormulaUninstall, .uvToolUpdate, .uvToolUninstall,
+    ])
+    #expect(aider.acceptedOperations == [
+        .homebrewFormulaUpdate, .homebrewFormulaUninstall, .uvToolUpdate, .uvToolUninstall,
+    ])
 }
 
 // MARK: - The lazy fallback is invoked exactly 0 or 1 times

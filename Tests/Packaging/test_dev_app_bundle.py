@@ -748,7 +748,7 @@ class DevAppBundlePackagingTests(unittest.TestCase):
             self.assertNotIn("/Users/", proc.stderr)
 
     def test_10_python_catalogue_declarations_and_grant_boundary(self):
-        """The packaged catalogue carries M14-E's read-only Python declarations and no uv grant."""
+        """The packaged catalogue carries M14-E's Python declarations and exactly M14-H's uv grants."""
         bundle_name = None
         with open(self.app_path / "Contents" / "Info.plist", "rb") as fp:
             bundle_name = plistlib.load(fp).get("AgentLensCoreResourceBundleName")
@@ -781,27 +781,40 @@ class DevAppBundlePackagingTests(unittest.TestCase):
                 {"manager": "pip", "name": "hermes-agent"},
             ],
         }
-        expected_grants = ["homebrewFormulaUpdate", "homebrewFormulaUninstall"]
+        expected_grants = [
+            "homebrewFormulaUpdate", "homebrewFormulaUninstall",
+            "uvToolUpdate", "uvToolUninstall",
+        ]
         for tool_id, packages in expected_packages.items():
             entry = detectors[tool_id]
             self.assertEqual(entry["packages"], packages, f"{tool_id} Python declarations changed")
             self.assertEqual(entry["extraSearchRoots"], ["~/.local/bin"],
                              f"{tool_id} must keep the deterministic user-bin search root")
             self.assertEqual(entry["acceptedOperations"], expected_grants,
-                             f"{tool_id} grants must stay the accepted Homebrew grants at G")
+                             f"{tool_id} must carry the four accepted Homebrew and uv grants")
 
         for tool_id, entry in detectors.items():
             grants = entry.get("acceptedOperations", [])
-            self.assertNotIn("uvToolUpdate", grants, f"{tool_id} must not carry a uv update grant at G")
-            self.assertNotIn("uvToolUninstall", grants,
-                             f"{tool_id} must not carry a uv uninstall grant at G")
             self.assertNotIn("pipUpdate", grants, f"{tool_id} must not declare a pip mutation")
             self.assertNotIn("pipUninstall", grants, f"{tool_id} must not declare a pip mutation")
+            if tool_id not in expected_packages:
+                self.assertNotIn("uvToolUpdate", grants,
+                                 f"{tool_id} must not carry a uv update grant")
+                self.assertNotIn("uvToolUninstall", grants,
+                                 f"{tool_id} must not carry a uv uninstall grant")
 
         for tool_id in ["goose", "dsh", "agy"]:
             managers = [pkg["manager"] for pkg in detectors[tool_id].get("packages", [])]
             self.assertNotIn("uvTool", managers, f"{tool_id} must not declare a uv package")
             self.assertNotIn("pip", managers, f"{tool_id} must not declare a pip package")
+
+        # Unrelated IDs are untouched: the pre-existing npm and Homebrew grants stay exactly as
+        # they were, so the four new uv grants cannot have been applied by widening another row.
+        self.assertEqual(detectors["codex"]["acceptedOperations"],
+                         ["npmUpdate", "npmUninstall"])
+        for tool_id in ["goose", "kiro-cli"]:
+            self.assertNotIn("uvToolUpdate", detectors[tool_id].get("acceptedOperations", []))
+            self.assertNotIn("uvToolUninstall", detectors[tool_id].get("acceptedOperations", []))
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Test development macOS app bundle packaging and preflight.")

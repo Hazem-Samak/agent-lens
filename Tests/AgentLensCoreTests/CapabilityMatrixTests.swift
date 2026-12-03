@@ -1,8 +1,9 @@
 // CapabilityMatrixTests — M11-F: the published capability matrix is enforced against the registry,
 // and a new tool can be contributed as data only. M13-F extends the mutation grammar to exact
 // Homebrew formula/cask cells and a deterministic multi-manager order. M14-E extends the declared
-// package and latest-check grammar to the read-only `uvTool` and `pip` Python candidates, and
-// rejects every Python mutation claim until H ships accepted per-ID uv operations.
+// package and latest-check grammar to the read-only `uvTool` and `pip` Python candidates. M14-H
+// adds the exact `uvTool` mutation segment for the two owner-authorized, independently accepted
+// grants, and still rejects every `pip` mutation claim (there is no `pip` AcceptedOperation).
 //
 // Two independent properties:
 //
@@ -13,9 +14,9 @@
 //    manager, latest-check `yes` only for a declared npm, formula, (M13-B) cask, or (M14-E)
 //    Python candidate whose segment states the affirmative verified public-PyPI condition, and
 //    every row carries limits. Multiple accepted, proved managers in one mutation cell are emitted
-//    in the fixed order npm, homebrewFormula, homebrewCask joined by `; `. A Python mutation claim
-//    is never accepted in this phase. A seeded corruption must fail the same agreement function,
-//    so a green run cannot be vacuous.
+//    in the fixed order npm, homebrewFormula, homebrewCask, uvTool joined by `; `. A `pip` mutation
+//    claim is never accepted: it has no AcceptedOperation case at all. A seeded corruption must
+//    fail the same agreement function, so a green run cannot be vacuous.
 //
 // 2. DATA-ONLY CONTRIBUTION. The current bundled detectors plus one extra definition are loaded
 //    through the production JSON validator and detector builder, and the extra tool is detected in
@@ -152,6 +153,11 @@ private let exactFormulaMutationYes =
     "yes: homebrewFormula (verified Homebrew formula copies only)"
 private let exactCaskMutationYes =
     "yes: homebrewCask (verified Homebrew cask copies only)"
+/// M14-H: the only positive Python mutation segment. It is emitted only for a definition whose
+/// `acceptedOperations` contains the matching uv operation AND that declares a `.uvTool` candidate,
+/// so it can never be inferred from a declaration or from a verified copy alone.
+private let exactUvToolMutationYes =
+    "yes: uvTool (verified uv tool copies only)"
 
 /// M14-E: exact Python latest-check segments. Each states the affirmative verified public-PyPI
 /// condition instead of an unconditional capability, and the conditional `pip` segment records the
@@ -161,9 +167,10 @@ private let exactUvToolLatestYes =
 private let exactPipLatestYes =
     "yes: pip (conditional affirmative verified public-PyPI provenance only, current supported pip/pipx layouts report unknown)"
 
-/// There is no positive Python mutation grammar in M14-E: `AcceptedOperation` has no `pip` case and
-/// no uv grant is accepted before H. Any cell that starts one of these segments is rejected.
-private let pythonMutationClaimPrefixes = ["yes: uvTool", "yes: pip"]
+/// `AcceptedOperation` still has no `pip` case in M14-H, so any cell that starts this segment is
+/// rejected regardless of the rest of the cell. The positive `uvTool` segment is not listed here;
+/// it is a real capability checked by the exact agreement rules below.
+private let pythonMutationClaimPrefixes = ["yes: pip"]
 
 /// A cell of the form `<prefix> <non-empty reason>`.
 private func reasonCell(_ cell: String, prefix: String) -> String? {
@@ -196,13 +203,15 @@ private let requiredDocumentSubstrings = [
     "verified cask copy is Homebrew-owned",
     "not formula proof",
     "synthetic <layout>",
-    "fixed order `npm`, `homebrewFormula`, `homebrewCask`",
-    // M14-E: the Python latest-check grammar, its conditional provenance wording, and the refusal
-    // of every Python mutation claim are pinned so the cross-row note cannot silently lose them.
+    // M14-E/Python latest-check grammar, its conditional provenance wording, and (M14-H) the single
+    // positive uvTool mutation segment are pinned so the cross-row note cannot silently lose them.
+    // The longer order pin subsumes the npm/formula/cask prefix, so no separate short pin is kept.
     "fixed order `npm`, `homebrewFormula`, `homebrewCask`, `uvTool`, `pip`",
     "affirmative verified public-PyPI provenance",
     "current supported pip/pipx layouts report unknown",
-    "There is **no** positive Python mutation segment in M14-E",
+    "There is exactly one positive Python mutation segment",
+    "`AcceptedOperation` has no `pip` case",
+    "fixed order `npm`, `homebrewFormula`, `homebrewCask`, `uvTool`",
     // M13 replaced the old "not yet an app button" prohibition with the affirmative native-app
     // claim. The replacement is pinned here so the cross-row note cannot silently lose either
     // the Homebrew Update/Uninstall offer or the R7 cask support-class boundary.
@@ -215,10 +224,10 @@ private enum MutationCapability {
     case uninstall
 }
 
-/// Exact affirmative segments, in the one documented order npm, homebrewFormula, homebrewCask.
-/// A segment is emitted only when BOTH the matching kind-specific operation is accepted AND the
-/// detector declares a candidate of that same manager kind. An accepted grant with no matching
-/// declaration is never advertised.
+/// Exact affirmative segments, in the one documented order npm, homebrewFormula, homebrewCask,
+/// uvTool. A segment is emitted only when BOTH the matching kind-specific operation is accepted AND
+/// the detector declares a candidate of that same manager kind. An accepted grant with no matching
+/// declaration is never advertised, and a declaration with no grant never produces a `yes`.
 private func mutationYesSegments(
     capability: MutationCapability,
     definition: DetectorDefinition
@@ -226,6 +235,7 @@ private func mutationYesSegments(
     let declaresNPM = definition.packages.contains { $0.manager == .npm }
     let declaresFormula = definition.packages.contains { $0.manager == .homebrewFormula }
     let declaresCask = definition.packages.contains { $0.manager == .homebrewCask }
+    let declaresUvTool = definition.packages.contains { $0.manager == .uvTool }
     var segments: [String] = []
     switch capability {
     case .update:
@@ -238,6 +248,9 @@ private func mutationYesSegments(
         if declaresCask && definition.acceptedOperations.contains(.homebrewCaskUpdate) {
             segments.append(exactCaskMutationYes)
         }
+        if declaresUvTool && definition.acceptedOperations.contains(.uvToolUpdate) {
+            segments.append(exactUvToolMutationYes)
+        }
     case .uninstall:
         if declaresNPM && definition.acceptedOperations.contains(.npmUninstall) {
             segments.append(exactNpmMutationYes)
@@ -247,6 +260,9 @@ private func mutationYesSegments(
         }
         if declaresCask && definition.acceptedOperations.contains(.homebrewCaskUninstall) {
             segments.append(exactCaskMutationYes)
+        }
+        if declaresUvTool && definition.acceptedOperations.contains(.uvToolUninstall) {
+            segments.append(exactUvToolMutationYes)
         }
     }
     return segments
@@ -259,13 +275,12 @@ private func mutationCellProblems(
     definition: DetectorDefinition
 ) -> [String] {
     var problems: [String] = []
-    // M14-E: Python declarations never carry a mutation claim. `AcceptedOperation` has no `pip`
-    // case at all, and uv grants belong to H only after accepted per-ID evidence. A claim is
-    // rejected here regardless of what else the cell says, so it cannot hide beside a valid
-    // Homebrew segment.
+    // M14-H: a `pip` mutation claim is never valid because `AcceptedOperation` has no `pip` case.
+    // It is rejected here regardless of what else the cell says, so it cannot hide beside a valid
+    // Homebrew or uvTool segment.
     for prefix in pythonMutationClaimPrefixes where cell.contains(prefix) {
         problems.append(
-            "\(definition.id) \(label) claims '\(cell)' but M14-E has no positive Python mutation grammar; a uvTool or pip operation claim requires an accepted operation and an H-phase grant"
+            "\(definition.id) \(label) claims '\(cell)' but there is no pip accepted operation; a pip operation claim can never be accepted"
         )
     }
     let expected = mutationYesSegments(capability: capability, definition: definition)
@@ -680,16 +695,18 @@ private func contributionEnvironment(pathEntries: [URL]) -> ShellEnvironment {
             try DeclaredPackage(manager: .npm, name: "@example/order-proof"),
             try DeclaredPackage(manager: .homebrewFormula, name: "order-proof"),
             try DeclaredPackage(manager: .homebrewCask, name: "order-proof"),
+            try DeclaredPackage(manager: .uvTool, name: "order-proof"),
         ],
         informationURL: nil,
         uninstallInstructionsURL: nil,
         versionQuery: .standard,
         acceptedOperations: [
-            .npmUpdate, .homebrewFormulaUpdate, .homebrewCaskUpdate,
+            .npmUpdate, .homebrewFormulaUpdate, .homebrewCaskUpdate, .uvToolUpdate,
         ]
     )
     let ordered = [
         exactNpmMutationYes, exactFormulaMutationYes, exactCaskMutationYes,
+        exactUvToolMutationYes,
     ].joined(separator: "; ")
     #expect(
         mutationCellProblems(
@@ -697,18 +714,29 @@ private func contributionEnvironment(pathEntries: [URL]) -> ShellEnvironment {
         ).isEmpty
     )
     let reversed = [
-        exactCaskMutationYes, exactFormulaMutationYes, exactNpmMutationYes,
+        exactUvToolMutationYes, exactCaskMutationYes, exactFormulaMutationYes,
+        exactNpmMutationYes,
     ].joined(separator: "; ")
     #expect(
         !mutationCellProblems(
             reversed, label: "Update", capability: .update, definition: definition
         ).isEmpty
     )
-    let missingOneManager = [exactNpmMutationYes, exactCaskMutationYes]
+    let missingOneManager = [exactNpmMutationYes, exactCaskMutationYes, exactUvToolMutationYes]
         .joined(separator: "; ")
     #expect(
         !mutationCellProblems(
             missingOneManager, label: "Update", capability: .update, definition: definition
+        ).isEmpty
+    )
+    // uvTool is emitted last: a cask segment after it is out of order.
+    let uvBeforeCask = [
+        exactNpmMutationYes, exactFormulaMutationYes, exactUvToolMutationYes,
+        exactCaskMutationYes,
+    ].joined(separator: "; ")
+    #expect(
+        !mutationCellProblems(
+            uvBeforeCask, label: "Update", capability: .update, definition: definition
         ).isEmpty
     )
 }
@@ -968,42 +996,44 @@ private func contributionEnvironment(pathEntries: [URL]) -> ShellEnvironment {
     )
 }
 
-@Test func capabilityMatrixRejectsPythonMutationClaims() throws {
+@Test func capabilityMatrixRejectsPipMutationClaims() throws {
     let definitions = try DetectorRegistry.loadDefault()
     let markdown = try String(contentsOf: capabilityMatrixFileURL, encoding: .utf8)
     #expect(matrixProblems(markdown: markdown, definitions: definitions).isEmpty)
 
-    // aider declares uvTool/pip candidates, so a Python mutation claim cannot be explained away as
-    // a missing declaration: it must fail because M14-E has no positive Python mutation grammar.
-    for claim in ["yes: uvTool (verified uv tool copies only)", "yes: pip (read-only diagnosis only)"] {
+    // aider declares uvTool/pip candidates and (M14-H) carries both Homebrew and uv grants, so a
+    // pip claim cannot be explained away as a missing declaration or a missing uv grant: it must
+    // fail because `AcceptedOperation` has no pip case at all.
+    for claim in ["yes: pip (read-only diagnosis only)", "yes: pip"] {
         let seeded = try #require(replacingMatrixCell(
             in: markdown, rowID: "aider", columnIndex: 6,
-            with: "\(exactFormulaMutationYes); \(claim)"
+            with: "\(exactFormulaMutationYes); \(exactUvToolMutationYes); \(claim)"
         ))
         let problems = matrixProblems(markdown: seeded, definitions: definitions)
         #expect(
-            problems.contains { $0.contains("aider") && $0.contains("no positive Python mutation grammar") },
-            "a Python Update claim '\(claim)' must be rejected: \(problems)"
+            problems.contains { $0.contains("aider") && $0.contains("no pip accepted operation") },
+            "a pip Update claim '\(claim)' must be rejected: \(problems)"
         )
         let uninstallSeeded = try #require(replacingMatrixCell(
             in: markdown, rowID: "aider", columnIndex: 7,
-            with: "\(exactFormulaMutationYes); \(claim)"
+            with: "\(exactFormulaMutationYes); \(exactUvToolMutationYes); \(claim)"
         ))
         let uninstallProblems = matrixProblems(
             markdown: uninstallSeeded, definitions: definitions
         )
         #expect(
             uninstallProblems.contains {
-                $0.contains("aider") && $0.contains("no positive Python mutation grammar")
+                $0.contains("aider") && $0.contains("no pip accepted operation")
             },
-            "a Python Uninstall claim '\(claim)' must be rejected: \(uninstallProblems)"
+            "a pip Uninstall claim '\(claim)' must be rejected: \(uninstallProblems)"
         )
     }
 
     // The pip declaration is never a `yes` mutation even when the row is otherwise correct.
     var pipOnly = markdown
     pipOnly = try #require(replacingMatrixCell(
-        in: pipOnly, rowID: "hermes", columnIndex: 7, with: exactFormulaMutationYes
+        in: pipOnly, rowID: "hermes", columnIndex: 7,
+        with: "\(exactFormulaMutationYes); \(exactUvToolMutationYes)"
     ))
     pipOnly = try #require(replacingMatrixCell(
         in: pipOnly, rowID: "hermes", columnIndex: 6, with: exactPipLatestYes
@@ -1012,6 +1042,65 @@ private func contributionEnvironment(pathEntries: [URL]) -> ShellEnvironment {
     #expect(
         pipOnlyProblems.contains { $0.contains("hermes") && $0.contains("Update") },
         "a pip latest-check segment must never satisfy an Update cell: \(pipOnlyProblems)"
+    )
+}
+
+@Test func capabilityMatrixRequiresAGrantNotJustADeclarationForUvMutation() throws {
+    let definitions = try DetectorRegistry.loadDefault()
+    let markdown = try String(contentsOf: capabilityMatrixFileURL, encoding: .utf8)
+    #expect(matrixProblems(markdown: markdown, definitions: definitions).isEmpty)
+
+    // A `.uvTool` declaration alone is never authority. Strip the grants from aider in memory while
+    // keeping its declarations, and the same cell the shipped document uses must fail.
+    let aider = try #require(definitions.first { $0.id == "aider" })
+    let declaredOnly = try derivedDefinition(
+        aider, acceptedOperations: [.homebrewFormulaUpdate, .homebrewFormulaUninstall]
+    )
+    let withoutGrant = definitionsReplacing(definitions, id: "aider", with: declaredOnly)
+    let problems = matrixProblems(markdown: markdown, definitions: withoutGrant)
+    for label in ["Update", "Uninstall"] {
+        #expect(
+            problems.contains { $0.contains("aider") && $0.contains(label) },
+            "a uvTool declaration without a grant must not agree for \(label): \(problems)"
+        )
+    }
+
+    // Conversely, the exact accepted cell with the real grant agrees in memory, so the positive
+    // branch is exercised and not just the refusal.
+    let granted = try derivedDefinition(
+        aider,
+        acceptedOperations: [
+            .homebrewFormulaUpdate, .homebrewFormulaUninstall,
+            .uvToolUpdate, .uvToolUninstall,
+        ]
+    )
+    let withGrant = definitionsReplacing(definitions, id: "aider", with: granted)
+    #expect(matrixProblems(markdown: markdown, definitions: withGrant).isEmpty)
+
+    // An entry that declares no uvTool candidate can never advertise the uv segment, whatever its
+    // accepted operations say. Give goose the two uv grants in memory and seed the uv cell: the
+    // grant alone must not agree, because there is no declared `.uvTool` candidate to prove.
+    let goose = try #require(definitions.first { $0.id == "goose" })
+    let gooseWithUvGrant = try derivedDefinition(
+        goose,
+        acceptedOperations: [
+            .homebrewFormulaUpdate, .homebrewFormulaUninstall,
+            .uvToolUpdate, .uvToolUninstall,
+        ]
+    )
+    let seededGoose = definitionsReplacing(definitions, id: "goose", with: gooseWithUvGrant)
+    #expect(
+        matrixProblems(markdown: markdown, definitions: seededGoose).isEmpty,
+        "a uvTool grant without a declared candidate must not be advertised, so the doc still agrees"
+    )
+    let gooseUvCell = "\(exactFormulaMutationYes); \(exactUvToolMutationYes)"
+    let gooseClaim = try #require(replacingMatrixCell(
+        in: markdown, rowID: "goose", columnIndex: 6, with: gooseUvCell
+    ))
+    let gooseProblems = matrixProblems(markdown: gooseClaim, definitions: seededGoose)
+    #expect(
+        gooseProblems.contains { $0.contains("goose") && $0.contains("Update") },
+        "a uvTool grant without a declared candidate must not agree: \(gooseProblems)"
     )
 }
 

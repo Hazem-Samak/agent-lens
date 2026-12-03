@@ -108,8 +108,9 @@ private func registryJSON(_ detectors: [String], schemaVersion: Int = 2) -> Stri
         .aiHarness, .aiCodingTool,
     ])
     #expect(definitions.allSatisfy { $0.versionQuery == .standard })
-    // One exact per-ID grant map: codex keeps npm, and only the four Homebrew-promoted
-    // entries add grants. Every other definition is explicitly empty.
+    // One exact per-ID grant map: codex keeps npm, the four Homebrew-promoted entries keep their
+    // grants, and M14-H adds the two separately authorized, independently accepted uv operations to
+    // `hermes` and `aider` only. Every other definition is explicitly empty.
     let expectedAcceptedOperations: [String: [AcceptedOperation]] = [
         "codex": [.npmUpdate, .npmUninstall],
         "opencode": [],
@@ -117,8 +118,12 @@ private func registryJSON(_ detectors: [String], schemaVersion: Int = 2) -> Stri
         "claude": [],
         "gemini": [],
         "cline": [],
-        "hermes": [.homebrewFormulaUpdate, .homebrewFormulaUninstall],
-        "aider": [.homebrewFormulaUpdate, .homebrewFormulaUninstall],
+        "hermes": [
+            .homebrewFormulaUpdate, .homebrewFormulaUninstall, .uvToolUpdate, .uvToolUninstall,
+        ],
+        "aider": [
+            .homebrewFormulaUpdate, .homebrewFormulaUninstall, .uvToolUpdate, .uvToolUninstall,
+        ],
         "goose": [.homebrewFormulaUpdate, .homebrewFormulaUninstall],
         "kiro-cli": [.homebrewCaskUpdate, .homebrewCaskUninstall],
         "omp": [],
