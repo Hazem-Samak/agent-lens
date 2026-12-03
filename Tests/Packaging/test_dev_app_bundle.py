@@ -747,6 +747,62 @@ class DevAppBundlePackagingTests(unittest.TestCase):
             self.assertNotIn("/tmp/fake-override-path", proc.stderr)
             self.assertNotIn("/Users/", proc.stderr)
 
+    def test_10_python_catalogue_declarations_and_grant_boundary(self):
+        """The packaged catalogue carries M14-E's read-only Python declarations and no uv grant."""
+        bundle_name = None
+        with open(self.app_path / "Contents" / "Info.plist", "rb") as fp:
+            bundle_name = plistlib.load(fp).get("AgentLensCoreResourceBundleName")
+        self.assertTrue(bundle_name, "Missing AgentLensCoreResourceBundleName")
+        bundled = self.app_path / "Contents" / "Resources" / f"{bundle_name}.bundle"
+        detector_file = None
+        for candidate in [
+            bundled / "Contents" / "Resources" / "DefaultDetectors.json",
+            bundled / "DefaultDetectors.json",
+        ]:
+            if candidate.is_file():
+                detector_file = candidate
+                break
+        self.assertIsNotNone(detector_file, "DefaultDetectors.json missing from packaged resource bundle")
+        with open(detector_file, "r", encoding="utf-8") as fp:
+            data = json.load(fp)
+        self.assertEqual(data.get("schemaVersion"), 2)
+        detectors = {entry["id"]: entry for entry in data.get("detectors", [])}
+        self.assertEqual(len(detectors), 14)
+
+        expected_packages = {
+            "aider": [
+                {"manager": "homebrewFormula", "name": "aider"},
+                {"manager": "uvTool", "name": "aider-chat"},
+                {"manager": "pip", "name": "aider-chat"},
+            ],
+            "hermes": [
+                {"manager": "homebrewFormula", "name": "hermes-agent"},
+                {"manager": "uvTool", "name": "hermes-agent"},
+                {"manager": "pip", "name": "hermes-agent"},
+            ],
+        }
+        expected_grants = ["homebrewFormulaUpdate", "homebrewFormulaUninstall"]
+        for tool_id, packages in expected_packages.items():
+            entry = detectors[tool_id]
+            self.assertEqual(entry["packages"], packages, f"{tool_id} Python declarations changed")
+            self.assertEqual(entry["extraSearchRoots"], ["~/.local/bin"],
+                             f"{tool_id} must keep the deterministic user-bin search root")
+            self.assertEqual(entry["acceptedOperations"], expected_grants,
+                             f"{tool_id} grants must stay the accepted Homebrew grants at G")
+
+        for tool_id, entry in detectors.items():
+            grants = entry.get("acceptedOperations", [])
+            self.assertNotIn("uvToolUpdate", grants, f"{tool_id} must not carry a uv update grant at G")
+            self.assertNotIn("uvToolUninstall", grants,
+                             f"{tool_id} must not carry a uv uninstall grant at G")
+            self.assertNotIn("pipUpdate", grants, f"{tool_id} must not declare a pip mutation")
+            self.assertNotIn("pipUninstall", grants, f"{tool_id} must not declare a pip mutation")
+
+        for tool_id in ["goose", "dsh", "agy"]:
+            managers = [pkg["manager"] for pkg in detectors[tool_id].get("packages", [])]
+            self.assertNotIn("uvTool", managers, f"{tool_id} must not declare a uv package")
+            self.assertNotIn("pip", managers, f"{tool_id} must not declare a pip package")
+
 def parse_args():
     parser = argparse.ArgumentParser(description="Test development macOS app bundle packaging and preflight.")
     parser.add_argument("--app", required=True, type=pathlib.Path, help="Path to the built .app bundle.")
