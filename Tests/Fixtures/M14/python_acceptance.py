@@ -165,6 +165,7 @@ WHEEL_SPECS = (
 )
 
 # Existing personal roots snapshotted before/after. Absent roots are recorded as absent.
+AMBIENT_KEYCHAIN_ROOT = "~/Library/Keychains"
 PERSONAL_ROOTS = (
     "~/.local/bin",
     "~/.local/share/uv",
@@ -173,7 +174,7 @@ PERSONAL_ROOTS = (
     "~/.local/pipx",
     "~/.cache/pip",
     "~/Library/Python",
-    "~/Library/Keychains",
+    AMBIENT_KEYCHAIN_ROOT,
 )
 
 LIMITATIONS = (
@@ -1100,6 +1101,7 @@ def snapshot_personal() -> dict:
 
 def compare_personal(before: dict, after: dict) -> dict:
     differences = []
+    ambient_keychain_differences = []
     notes = []
     truncated_roots = []
     for key in sorted(before):
@@ -1108,12 +1110,18 @@ def compare_personal(before: dict, after: dict) -> dict:
                 differences.append("personal uv binary changed; it is never executed by this fixture")
             continue
         result = compare_tree(before[key], after[key])
-        differences.extend(result["differences"])
+        # The live keychain can change independently. Its whole snapshot, including the
+        # directory itself, is kept as evidence. uv/pip snapshots must still match.
+        if key == AMBIENT_KEYCHAIN_ROOT:
+            ambient_keychain_differences.extend(result["differences"])
+        else:
+            differences.extend(result["differences"])
         notes.extend(result["notes"])
         if before[key].get("truncated") or after[key].get("truncated"):
             truncated_roots.append(key)
     return {
         "differences": differences,
+        "ambient_keychain_differences": ambient_keychain_differences,
         "notes": notes,
         "truncated_roots": truncated_roots,
     }
@@ -4123,18 +4131,8 @@ class Acceptance:
                  "unexpected": sorted(snapshot.keys() - expected_snapshot_keys)},
             )
         comparison = compare_personal(self.personal_before, self.personal_after)
-        # The live login keychain is a workstation service updated by unrelated system activity.
-        # No fixture process may write outside the owned root (the seatbelt denies it), so keychain
-        # churn is recorded as ambient rather than as a fixture write. Every personal uv/pip root
-        # and the personal uv binary are still compared exactly and fail closed.
-        ambient = [
-            item for item in comparison["differences"]
-            if "Library/Keychains/" in item
-        ]
-        fixture_differences = [
-            item for item in comparison["differences"]
-            if item not in ambient
-        ]
+        fixture_differences = comparison["differences"]
+        ambient = comparison["ambient_keychain_differences"]
         self.log.check(
             scenario,
             "personal uv/pip roots and the personal uv binary are unchanged",
@@ -4781,6 +4779,30 @@ def self_test() -> int:
         check("a long layout is measured before any action", long_layout_is_refused_without_action)
         check("short layout components are unique", short_layouts_are_unique)
         check("host session schema is strict", host_session_schema_is_strict)
+
+        def keychain_differences_stay_tied_to_the_configured_root():
+            keychains = temp / "Library/Keychains"
+            uv_cache = temp / "uv-cache"
+            cache_file = uv_cache / "Library/Keychains/cached-file"
+            keychains.mkdir(parents=True, mode=0o700)
+            cache_file.parent.mkdir(parents=True)
+            login_keychain = keychains / "login.keychain-db"
+            login_keychain.write_bytes(b"keychain before")
+            cache_file.write_bytes(b"cache before")
+            before = {AMBIENT_KEYCHAIN_ROOT: snapshot_tree(keychains), "~/.cache/uv": snapshot_tree(uv_cache)}
+
+            keychains.chmod(0o750)
+            login_keychain.write_bytes(b"keychain after")
+            cache_file.write_bytes(b"cache after")
+            after = {AMBIENT_KEYCHAIN_ROOT: snapshot_tree(keychains), "~/.cache/uv": snapshot_tree(uv_cache)}
+            result = compare_personal(before, after)
+
+            assert any(item.startswith(str(keychains) + " root ") for item in result["ambient_keychain_differences"])
+            assert any(item.startswith(str(login_keychain) + " ") for item in result["ambient_keychain_differences"])
+            assert any(item.startswith(str(cache_file) + " ") for item in result["differences"])
+
+        check("keychain changes are recorded by root without masking uv cache changes",
+              keychain_differences_stay_tied_to_the_configured_root)
 
         def proxy_round_trip():
             def runner(purpose, argv, env, timeout):
