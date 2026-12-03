@@ -6015,14 +6015,10 @@ enum M14GIntegratedRun {
         toolDir: String? = nil,
         binDir: String? = nil
     ) async throws -> (exit: Int32, stdout: String, stderr: String) {
-        // The CLI resolves its login shell. Scratch `.zshenv`/`.zprofile` files (sourced after the
-        // system path_helper) fix PATH and, for a uv scope, the two verified roots, so the real
-        // product capture seam reads the fixture environment and never a personal one.
-        var exports = "export PATH=\"\(loginPATH)\"\n"
-        if let toolDir, let binDir {
-            exports += "export UV_TOOL_DIR=\"\(toolDir)\"\nexport UV_TOOL_BIN_DIR=\"\(binDir)\"\n"
-        }
-        for name in [".zshenv", ".zprofile"] {
+        // The CLI resolves the account's login shell. Restore the fixture PATH after system
+        // startup and pass the verified uv roots by inheritance on every supported shell.
+        let exports = "export PATH=\"$M14_FIXTURE_LOGIN_PATH\"\n"
+        for name in [".zshenv", ".zprofile", ".bash_profile", ".profile"] {
             let path = paths.home + "/" + name
             try? FileManager.default.removeItem(atPath: path)
             let admitted = try root.admit(path, purpose: "cli scratch \(name)")
@@ -6030,14 +6026,20 @@ enum M14GIntegratedRun {
                 Data(exports.utf8), to: admitted, purpose: "cli scratch \(name)"
             )
         }
-        let environment = [
+        var environment = [
             "HOME": paths.home,
             "TMPDIR": paths.tmp,
             "CFFIXED_USER_HOME": paths.home,
+            "ZDOTDIR": paths.home,
             "PATH": loginPATH,
+            "M14_FIXTURE_LOGIN_PATH": loginPATH,
             "LC_ALL": "C",
             "TZ": "UTC",
         ]
+        if let toolDir, let binDir {
+            environment["UV_TOOL_DIR"] = toolDir
+            environment["UV_TOOL_BIN_DIR"] = binDir
+        }
         let outcome = await M14GSpawn.run(
             M14GSpawnInputs(
                 profilePath: profile.path,

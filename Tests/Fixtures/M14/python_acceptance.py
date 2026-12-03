@@ -4113,6 +4113,15 @@ class Acceptance:
     def finalize(self, all_ok: bool) -> int:
         scenario = "manifests"
         self.personal_after = snapshot_personal()
+        expected_snapshot_keys = set(PERSONAL_ROOTS) | {"#personal-uv-binary"}
+        for phase, snapshot in [("before", self.personal_before), ("after", self.personal_after)]:
+            self.log.check(
+                scenario,
+                "personal snapshot covers every configured target " + phase + " the fixture run",
+                snapshot.keys() == expected_snapshot_keys,
+                {"missing": sorted(expected_snapshot_keys - snapshot.keys()),
+                 "unexpected": sorted(snapshot.keys() - expected_snapshot_keys)},
+            )
         comparison = compare_personal(self.personal_before, self.personal_after)
         # The live login keychain is a workstation service updated by unrelated system activity.
         # No fixture process may write outside the owned root (the seatbelt denies it), so keychain
@@ -4137,8 +4146,6 @@ class Acceptance:
                 "notes": comparison["notes"][:10],
             },
         )
-        for note in comparison["notes"]:
-            self.log.check(scenario, "personal snapshot note", True, note)
         if "before_upgrade" in self.unrelated:
             final = self.snapshot_unrelated()
             self.compare_unrelated(scenario, self.unrelated["before_upgrade"], final, "the full run")
