@@ -462,3 +462,12 @@ Aider and Hermes, each with exit 0 and no mutation on Cancel. Packaging
 passed 10 tests with the pre-H grants. The [G walkthrough](../walkthroughs/M14-python-acceptance.md)
 records the per-action evidence. [H closeout](M14-H-python-closeout.md)
 owns the authorized production grants and CI work.
+
+### Delivery to main (2026-12-04)
+
+[PR #5](https://github.com/Hazem-Samak/agent-lens/pull/5) merged to `main` on 2026-12-03 at
+`24e3254`. Hosted CI on that merge passed
+([run 47121240808](https://github.com/Hazem-Samak/agent-lens/actions/runs/47121240808)). The merged
+milestone head is `1a82fea`. `milestone/m14-python` is fully contained in `origin/main` and is
+removed locally and on origin at the close of this delivery. The frozen body above stays as written.
+Any release remains a separate owner decision. This note does not authorize M15.

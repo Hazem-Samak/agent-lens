@@ -7,13 +7,14 @@
 > ([run 43444962792](https://github.com/Hazem-Samak/agent-lens/actions/runs/43444962792)). Both
 > milestone branches were deleted on 2026-11-19.
 >
-> **M14 closeout, 2026-12-03.** M14-G acceptance is recorded at `c6f90db`. M14-H integrates the
-> catalogue grants, parity tests, documentation and hosted headless gate on `milestone/m14-python`.
-> Aider and Hermes carry their two separately authorized uv tool grants after independent disposable
-> acceptance. Pip stays read-only and the CLI exposes diagnostics. See the
-> [M14 walkthrough](walkthroughs/M14-python-acceptance.md) and the M14 entries in `DECISIONS.md`
-> for the local acceptance evidence. Verify hosted CI at the submitted SHA before merge.
-> Merge and release require separate owner decisions.
+> **Updated 2026-12-04 — M14 IS DELIVERED TO `main`.** PR #5 (`milestone/m14-python`) merged at
+> `24e3254` (2026-12-03); hosted CI on that merge passed
+> ([run 47121240808](https://github.com/Hazem-Samak/agent-lens/actions/runs/47121240808)). The
+> milestone head `1a82fea` is fully contained in that merge. `milestone/m14-python` is removed
+> locally and on origin at the close of this delivery. Aider and Hermes carry their two separately
+> authorized uv tool grants. Pip stays read-only and the CLI exposes diagnostics. See the
+> [M14 walkthrough](walkthroughs/M14-python-acceptance.md) and the M14 delivery entry in
+> `DECISIONS.md`. Any release remains a separate owner decision. M15 is not authorized.
 >
 > **Updated 2026-11-27 — M13 IS ALSO DELIVERED TO `main`.** PR #4 (`milestone/m13-homebrew`)
 > merged at `37bf2f4` (2026-11-27); hosted CI on that merge passed

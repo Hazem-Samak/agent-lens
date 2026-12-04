@@ -1,5 +1,12 @@
 # M14-H Python milestone closeout
 
+> **Delivery update (2026-12-04).** [PR #5](https://github.com/Hazem-Samak/agent-lens/pull/5) merged
+> to `main` on 2026-12-03 at `24e3254`. Hosted CI on that merge passed
+> ([run 47121240808](https://github.com/Hazem-Samak/agent-lens/actions/runs/47121240808)). The
+> sentence below that merge and release remain separate owner decisions was the brief at dispatch.
+> Release remains a separate owner decision. The milestone branch is removed at the close of the
+> delivery record.
+
 **Accepted G product and fixture base** `c6f90dbfe4f20444720de6286ced83c3e1e06109`.
 **Delivery** One pull request from `milestone/m14-python` to `main`. Merge and
 release remain separate owner decisions.

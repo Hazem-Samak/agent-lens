@@ -8,13 +8,7 @@ Execution update: 2026-11-19. M11 is delivered to `main` by [PR #2](https://gith
 
 Execution update: 2026-11-27. M13 is delivered to `main` by [PR #4](https://github.com/Hazem-Samak/agent-lens/pull/4) at `37bf2f4` (2026-11-27); hosted CI [run 45968760057](https://github.com/Hazem-Samak/agent-lens/actions/runs/45968760057) passed at that SHA. M13-A through M13-H and the combined Homebrew gate are delivered: 888 Swift tests (726 Core + 162 AppSupport), 21 guard fixtures, 9 packaging checks, and all seven hosted gates at the exact SHA. The owner review of the merged candidate corrected the README and `docs/CONTRIBUTING.md` truthfulness defects, the milestone-wide `git diff --check` gate, and the restored capability-matrix document assertion in `1312650`, and ratified three allow-list deviations in writing; no product source changed in that correction. The milestone branch `milestone/m13-homebrew` was deleted after the merge. No public release is authorized.
 
-Execution update: 2026-12-03. M14 (Python tool support) spans A–H on
-`milestone/m14-python`. H combines the catalogue grants and hosted CI gate. G's independent disposable evidence observed 1,046 Swift tests (862 Core +
-184 AppSupport), 10 packaging checks, 124/124 Python fixture checks and 95/95 Swift host checks,
-four real uv mutations at exit 0, and zero upstream index connections. `aider` and `hermes` now
-carry the two separately authorized uv grants beside their existing Homebrew grants; pip stays
-read-only and the CLI stays mutation-free. The pull request delivers the combined milestone for review. Verify hosted CI at the submitted
-SHA before merge. Merge and release require separate owner decisions.
+Execution update: 2026-12-04. M14 is delivered to `main` by [PR #5](https://github.com/Hazem-Samak/agent-lens/pull/5) at `24e3254` (2026-12-03); hosted CI [run 47121240808](https://github.com/Hazem-Samak/agent-lens/actions/runs/47121240808) passed at that SHA. Both jobs succeeded: macOS build, tests and packaging, and the hosted real-uv headless Python acceptance. M14-A through M14-H are on that merge. The merged milestone head is `1a82fea`. G's independent disposable evidence observed 1,046 Swift tests (862 Core + 184 AppSupport), 10 packaging checks, 124/124 Python fixture checks and 95/95 Swift host checks, four real uv mutations at exit 0, and zero upstream index connections. `aider` and `hermes` carry the two separately authorized uv grants beside their existing Homebrew grants; pip stays read-only and the CLI stays mutation-free. The milestone branch `milestone/m14-python` is fully contained in `origin/main` and is removed locally and on origin at the close of this delivery. No public release is authorized. Next product milestone is M15 (Cargo tool support) and is not authorized.
 
 This revision supersedes the previous **future execution order**, not completed work or acceptance evidence. M0–M9 remain delivered as recorded; M10-A/B/C/D were accepted on `codex/m10-npm-management` and are delivered to `main`. Accepted M10-B implementation is `72ffb1e`; M10-C is `fff287d`; M10-D is `308b7d2`, with R2 corrections on the merged head. PR #1 was merged on 2026-11-08 at merge commit `65f7a82` after the owner-authorized R2 corrections and two self-reviews; hosted CI passed at that exact SHA. The merge is recorded on PR #1 and in the repository history. See [M10-B acceptance](walkthroughs/M10-B-acceptance.md) and [M10-C acceptance](walkthroughs/M10-C-implementation.md).
 
@@ -57,6 +51,8 @@ The app diagnoses first and manages second. It is not a generic package manager,
 | M10-C/D | npm Update, Uninstall, and combined safety acceptance | C accepted on `fff287d`; D and combined gate accepted on `308b7d2` — all7 hosted gates, 532 tests, guard21/packaging9, controlled/combined/public npm, native click-through; M10 delivered to `main` at `65f7a82` |
 | M11 | Original catalogue and contributor foundation | Delivered to `main` at `8d07ba4` (PR #2, 2026-11-12) |
 | M12 | Complete native diagnostic and operation workflow | Delivered to `main` at `934a26c` (PR #3, 2026-11-13). M8 keyboard gate closed |
+| M13 | Complete Homebrew management | Delivered to `main` at `37bf2f4` (PR #4, 2026-11-27) |
+| M14 | Python tool support | Delivered to `main` at `24e3254` (PR #5, 2026-12-03). Hosted CI [run 47121240808](https://github.com/Hazem-Samak/agent-lens/actions/runs/47121240808) passed at that SHA |
 | M15 | All scoped manager capabilities delivered | Feature capability checkpoint |
 | M17 | Feature-complete unsigned app with retention and companion CLI | Release-engineering entry point |
 | M18 | Clean release candidate | Requires every advertised capability measured |
@@ -138,6 +134,8 @@ accepted npm Update and Uninstall.
 **Acceptance:** disposable formula and cask scenarios cover preview/Cancel, Update, Uninstall, stale identity, pins/unsupported versions, manager failure, and accurate post-operation inventory. Include a real Homebrew path in a disposable environment and visible whole-cask disclosure.
 
 ### M14 — Python tool support
+
+**Status:** Delivered to `main` on 2026-12-03 by [PR #5](https://github.com/Hazem-Samak/agent-lens/pull/5) at `24e3254`. Hosted CI [run 47121240808](https://github.com/Hazem-Samak/agent-lens/actions/runs/47121240808) passed at that SHA. [Acceptance](walkthroughs/M14-python-acceptance.md). Pip stays read-only. The CLI stays mutation-free. Only `aider` and `hermes` have the uv tool grants.
 
 **User result:** uv-installed tools are recognized and manageable; supported pip installations show accurate environment/package details and safe guidance.
 
@@ -246,13 +244,14 @@ The user approves product tradeoffs, UI, expenses, credentials, publication, and
 
 ## 8. Immediate next action
 
-M0–M13 are delivered to `main`.
+M0–M14 are delivered to `main`.
 
 - M11: [PR #2](https://github.com/Hazem-Samak/agent-lens/pull/2) merged 2026-11-12 at `8d07ba4`. Hosted CI [run 43302952564](https://github.com/Hazem-Samak/agent-lens/actions/runs/43302952564) passed at that SHA. [Combined acceptance](walkthroughs/M11-combined-acceptance.md).
 - M12: [PR #3](https://github.com/Hazem-Samak/agent-lens/pull/3) merged 2026-11-13 at `934a26c`. Hosted CI [run 43444962792](https://github.com/Hazem-Samak/agent-lens/actions/runs/43444962792) passed at that SHA. The M8 keyboard-only Copy/Reveal measurement is closed. [Combined acceptance](walkthroughs/M12-combined-acceptance.md).
 - M13: [PR #4](https://github.com/Hazem-Samak/agent-lens/pull/4) merged 2026-11-27 at `37bf2f4`. Hosted CI [run 45968760057](https://github.com/Hazem-Samak/agent-lens/actions/runs/45968760057) passed at that SHA. [Combined acceptance](walkthroughs/M13-combined-acceptance.md).
+- M14: [PR #5](https://github.com/Hazem-Samak/agent-lens/pull/5) merged 2026-12-03 at `24e3254`. Hosted CI [run 47121240808](https://github.com/Hazem-Samak/agent-lens/actions/runs/47121240808) passed at that SHA. [Acceptance](walkthroughs/M14-python-acceptance.md).
 
-Merged branches `milestone/m11-catalogue` and `milestone/m12-workflow` were deleted on 2026-11-19, and `milestone/m13-homebrew` was deleted after the M13 merge on 2026-11-27. `origin` keeps `main` only.
+Merged branches `milestone/m11-catalogue` and `milestone/m12-workflow` were deleted on 2026-11-19, and `milestone/m13-homebrew` was deleted after the M13 merge on 2026-11-27. `milestone/m14-python` (`1a82fea`) is fully contained in `origin/main` and is removed locally and on origin at the close of this delivery. After that removal, `origin` keeps `main` only.
 
 **M13 — complete Homebrew management is delivered.** Its master plan was FROZEN after
 Planning Council at `9208df5` on `milestone/m13-homebrew` (base `9b37a33`; plan `briefs/M13-plan.md`;
@@ -270,15 +269,20 @@ separate owner decision. An optional diagnostic beta
 (section 7) is a separate decision and does not replace M19. Public contribution invitations remain
 a separate owner decision. The license is MIT (D-023). No public release is authorized.
 
-**M14 — Python tool support.** Its master plan
-was frozen on `milestone/m14-python` (branch base `main` at `882afd3`; plan `briefs/M14-plan.md`;
+**M14 — Python tool support is delivered.** Its master plan was frozen on
+`milestone/m14-python` (branch base `main` at `882afd3`; plan `briefs/M14-plan.md`;
 rulings R1–R16). M14-A's original blanket PASS was superseded by a dated supplement; B–G are
 accepted, with G accepted at `c6f90db` and the
-[M14-G walkthrough](walkthroughs/M14-python-acceptance.md) recording all four disposable
-confirmations. M14-H combines the catalogue grants and hosted CI gate. The four separately
-authorized and independently accepted uv grants apply to `aider` and `hermes`.
+[M14 walkthrough](walkthroughs/M14-python-acceptance.md) recording all four disposable
+confirmations. **M14-A through M14-H are delivered to `main`** by
+[PR #5](https://github.com/Hazem-Samak/agent-lens/pull/5) at merge commit `24e3254` (2026-12-03);
+hosted CI [run 47121240808](https://github.com/Hazem-Samak/agent-lens/actions/runs/47121240808)
+passed at that SHA. The merged milestone head is `1a82fea`. The four separately authorized and
+independently accepted uv grants apply to `aider` and `hermes` (D-025).
 
-Pip and pipx support provides read-only diagnostics and guidance. The CLI exposes diagnostics.
-The observed standalone `hermes` wrapper remains informational because it lacks a uv receipt.
-PyPI queries require affirmative public-index evidence. The next product milestone is M15 — Cargo tool support (section 4),
-which also needs a separate owner go-ahead before dispatch.
+Pip and pipx support provides read-only diagnostics and guidance. The CLI exposes diagnostics
+and has no mutation verb (D-022). The observed standalone `hermes` wrapper remains informational
+because it lacks a uv receipt. PyPI queries require affirmative public-index evidence. Any release
+remains a separate owner decision. The next product milestone is M15 — Cargo tool support
+(section 4). It needs its own owner go-ahead, a master plan, and an implementer selection before
+dispatch. This delivery does not authorize M15.

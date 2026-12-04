@@ -290,6 +290,7 @@ Record each milestone result here. Include the T3 Code build string so a regress
 | M10-C — Confirmed npm Update | 2026-11-02 | **technically accepted on the feature branch** — parent510 Swift in each controlling-TTY/detached context, guard21, fresh app, packaging9; native1.0.0→2.0.0 and ordinary packaged public0.165.0→0.166.0, Cancel unchanged, active/prepared-close cleanup; hosted exact-SHA all7 gates/510 combined Swift, zero skips/failures | n/a — OMP orchestration through Herdr; Swift6.4 local; hosted macOS15.8.2 arm64/Xcode26.3/Swift6.2.4; no T3 build claimed | River/Pi `deepseek-ai/DeepSeek-V4.1-Flash-1017`, max, sole product writer. Perch `glm-5.3-flash-starter`/max and Qoder `Qwen3.8-Max`/xhigh both final PASS, no remaining material findings. Owner-authorized implementation `fff287d79884bf2163642dfa6ef3543da5682565`; [hosted run41519177534](https://github.com/Hazem-Samak/agent-lens/actions/runs/41519177534), attempt1, digest-verified33-file artifact retained. [Evidence/limits](walkthroughs/M10-C-implementation.md). No main merge, release, or M10-D authorization. |
 | M13-H — Combined Homebrew acceptance | 2026-11-26 | **technically accepted on `milestone/m13-homebrew`** — 888 local Swift tests (726 Core + 162 AppSupport); all seven exact-SHA hosted gates; four contained promotion lifecycles, native Kiro Cancel/Confirm/rescan and CLI parity; personal manifests byte-identical | n/a — OMP through Rex; Swift 6.4.2 (swift-driver 1.168.6) locally | DeepSeek V4.1 Flash free / Token Harbor acceptance support; Grok 4.7 High and Gemini 4 Hydrogen Extra High independent reviews cleared the push. [Acceptance record](walkthroughs/M13-combined-acceptance.md); [hosted run 45873711857](https://github.com/Hazem-Samak/agent-lens/actions/runs/45873711857) at `17ff7fb`. No merge or release. |
 | M13 — PR #4 merge and delivery to main | 2026-11-27 | **delivered to `main`** — merge commit `37bf2f4`; hosted CI on that merge passed, all seven gates green at the exact SHA; 888 Swift tests (726 Core + 162 AppSupport) | n/a — owner-authorized merge; Swift 6.4.2 (swift-driver 1.168.6) locally | The owner cleared the merge after a two-axis review of the merged candidate (Standards and Spec). The review corrections landed in `1312650` and changed documentation, one test assertion and one trailing whitespace only — no product source. [Acceptance record](walkthroughs/M13-combined-acceptance.md); [hosted run 45968760057](https://github.com/Hazem-Samak/agent-lens/actions/runs/45968760057) at `37bf2f4`. The milestone branch was deleted after the merge. No public release. |
+| M14 — PR #5 merge and delivery to main | 2026-12-04 | **delivered to `main`** — merge commit `24e3254` (2026-12-03); hosted CI on that merge passed at the exact SHA; both jobs green (macOS build, tests and packaging; hosted real-uv headless Python acceptance) | n/a — owner-authorized merge already on `origin/main`; this row records it | Merged head of `milestone/m14-python` is `1a82fea`, fully contained in the merge. [Acceptance record](walkthroughs/M14-python-acceptance.md); [hosted run 47121240808](https://github.com/Hazem-Samak/agent-lens/actions/runs/47121240808) at `24e3254`. D-025 grants stand. The milestone branch is removed at the close of this delivery record. No public release. M15 is not authorized. |
 
 ## M10-D — acceptance (2026-11-08)
 
@@ -877,5 +878,38 @@ the packaged grants separately from the headless mutation evidence. The Swift fl
 combined local run of 863 Core and 184 AppSupport tests.
 The combined closeout gates are the isolated build, the full Swift suite and four named
 anchors, import guards, debug app build and packaging parity, and the disposable headless replay.
-Verify the hosted run at the submitted commit before merge. Merge and release require separate
-owner decisions.
+The hosted run at the submitted head `1a82fea` passed before merge
+([run 47115186047](https://github.com/Hazem-Samak/agent-lens/actions/runs/47115186047)), including
+the real-uv headless job. That sentence replaces the pre-merge instruction to verify CI before
+merge. The delivery itself is the next entry.
+
+## M14 — PR #5 merge and delivery to main (2026-12-04)
+
+PR #5 (`milestone/m14-python` → `main`), "M14 Python tool support", was merged
+on 2026-12-03 at 13:57 UTC. Merge commit:
+`24e3254c9f2c582bbd58137158f4a77093cf0202` (`24e3254`).
+[Hosted run 47121240808](https://github.com/Hazem-Samak/agent-lens/actions/runs/47121240808)
+passed at that exact SHA. Both jobs succeeded: macOS build, tests and packaging, and the hosted
+real-uv headless Python acceptance.
+
+M14-A through M14-H are delivered to `main`. The merged milestone head is `1a82fea`. D-025 remains
+the promotion record: `uvToolUpdate` and `uvToolUninstall` for uv-managed `aider` and `hermes`
+only, beside their existing Homebrew formula grants. Pip stays read-only. The shipping CLI stays
+mutation-free (D-022). The standalone Hermes wrapper stays informational. This delivery note does
+not rerun the local suite; the counts and disposable receipts stay the ones already recorded for
+G and H.
+
+No public release was published or authorized, and signed distribution remains M18–M19. M15 (Cargo
+tool support) is the next product milestone and is not authorized by this delivery.
+
+## Housekeeping — M14 status docs and merged branch (2026-12-04)
+
+Living status docs were brought in line with the M14 merge: `README.md`, `ROADMAP.md`,
+`briefs/README.md`, `HANDOFF.md`, and the delivery banner on
+`walkthroughs/M14-python-acceptance.md`. A dated delivery note was appended to `briefs/M14-plan.md`
+and `briefs/M14-H-python-closeout.md`. Their frozen bodies stay as evidence of what was true when
+they were written.
+
+`milestone/m14-python` (`1a82fea`) is fully contained in `origin/main`. It is removed locally and
+on origin at the close of this delivery. After that removal, `origin` keeps `main` only. The M11,
+M12, and M13 milestone branches were already deleted. No public release is authorized.

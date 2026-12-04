@@ -1,5 +1,14 @@
 # M14-G disposable Python acceptance
 
+> **Delivery update (2026-12-04).** [PR #5](https://github.com/Hazem-Samak/agent-lens/pull/5) merged
+> to `main` on 2026-12-03 at `24e3254`. Hosted CI on that merge passed
+> ([run 47121240808](https://github.com/Hazem-Samak/agent-lens/actions/runs/47121240808)). Statements
+> below that place acceptance on the milestone branch were true at acceptance and are historical.
+> The merged milestone head is `1a82fea`. `milestone/m14-python` is fully contained in the merge
+> and is removed locally and on origin at the close of the delivery record in `DECISIONS.md`. Any
+> release remains a separate owner decision, which this record does not authorize. M15 is not
+> authorized.
+
 **Accepted on the milestone branch.** Product behavior was tested on accepted M14-F
 `b8e2dc34258e46b97d6c973fb899e72d6052dc93`. The final fixture code exercised
 below is `75d49040c7b37a7fbf39423fded10ec8a1aa5951`, based on
