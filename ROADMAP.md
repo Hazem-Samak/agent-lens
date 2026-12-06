@@ -53,7 +53,7 @@ The app diagnoses first and manages second. It is not a generic package manager,
 | M12 | Complete native diagnostic and operation workflow | Delivered to `main` at `934a26c` (PR #3, 2026-11-13). M8 keyboard gate closed |
 | M13 | Complete Homebrew management | Delivered to `main` at `37bf2f4` (PR #4, 2026-11-27) |
 | M14 | Python tool support | Delivered to `main` at `24e3254` (PR #5, 2026-12-03). Hosted CI [run 47121240808](https://github.com/Hazem-Samak/agent-lens/actions/runs/47121240808) passed at that SHA |
-| M15 | All scoped manager capabilities delivered | Feature capability checkpoint |
+| M15 | Cargo tool support | Closed after feasibility; Cargo support deferred, not delivered |
 | M17 | Feature-complete unsigned app with retention and companion CLI | Release-engineering entry point |
 | M18 | Clean release candidate | Requires every advertised capability measured |
 | M19 | Signed public distribution and app self-update | Full scoped finish line |
@@ -149,7 +149,7 @@ accepted npm Update and Uninstall.
 
 ### M15 — Cargo tool support
 
-**Feasibility stop (2026-12-06):** [M15-A](walkthroughs/M15-A-evidence/report.md) found no authentic Cargo distribution for the 14 bundled detector IDs in the channels checked. A contained registry fixture verified some Cargo mechanics, not an Agent Lens feature or a production action. The [frozen plan](briefs/M15-plan.md) stops before B; B–H were not dispatched. No Cargo declaration or operation was granted, and the feature checkpoint is not delivered.
+**Closed after feasibility (2026-12-06).** [M15-A](walkthroughs/M15-A-evidence/report.md) found no authentic Cargo distribution for the 14 bundled tools in the channels checked. The owner accepted the evidence and deferred Cargo support. B–H were not dispatched and no Cargo support shipped. Reopen only when there is a specific tool to support and evidence of an official Cargo install.
 
 **User result:** supported Cargo-installed tools show package/root/source and offer safe manager-backed actions.
 
@@ -170,7 +170,7 @@ accepted npm Update and Uninstall.
 - Add optional periodic update checks while running, off by default, with visible last-check status and explicit window/menu-bar lifetime. No silent daemon or login item.
 - Preserve offline/manual behavior and prevent overlapping work after repeated activation or sleep/wake.
 
-**Depends on:** M15.
+**Depends on:** M14 and the M15 closeout, not delivery of Cargo support.
 
 **Acceptance:** quit/relaunch replaces dated cached facts with fresh results; changed identity blocks stale actions; corrupted/offline cache remains usable; opt-out creates no scheduled probe; cached first render is measured against the sub-300 ms target with hardware/build/method recorded.
 
@@ -285,7 +285,6 @@ independently accepted uv grants apply to `aider` and `hermes` (D-025).
 Pip and pipx support provides read-only diagnostics and guidance. The CLI exposes diagnostics
 and has no mutation verb (D-022). The observed standalone `hermes` wrapper remains informational
 because it lacks a uv receipt. PyPI queries require affirmative public-index evidence. Any release
-remains a separate owner decision. M15 stopped after its authorized feasibility phase. The
-next decision is to close with the evidence, separately authorize fixture-only work, or name a
-new detector for distribution research. See [M15-A](walkthroughs/M15-A-evidence/report.md). No
-product implementation, promotion, or merge is ready.
+remains a separate owner decision. The owner closed M15 after [feasibility](walkthroughs/M15-A-evidence/report.md)
+without shipping Cargo support. The next product milestone is [M16](#m16--cached-launch-menu-bar-and-opt-in-refresh): cached launch,
+menu bar, and opt-in refresh.

@@ -4,11 +4,11 @@
 `d2e8306`, no authentic Cargo distribution was evidenced for any of the 14 bundled
 IDs in the channels examined. That is not a claim about undisclosed or future channels.
 The frozen [M15 plan](../../briefs/M15-plan.md) stops before B; no new detector,
-production Cargo capability, grant, or release is accepted. M15 as a product milestone
-is **not merge-ready**. There is no whole-milestone PR.
+production Cargo capability, grant, or release is accepted. The closeout PR records a
+decision not to ship the feature; it is not a product implementation PR.
 
 | Reviewer | Independent findings | Closure |
-|---|---|---|
+| --- | --- | --- |
 | MiniMax M3.1 Flash / xHigh (`mcode`) | The surveyed catalogue supports the stop. Requested corrections for the omitted-workdir claim, observed versus enforced toolchain identity, proxy coverage, Git attribution, replay, and archive hashes. | Verified the corrections and both exact-version receipts: “A is ready to record locally; B–H remain stopped.” |
 | Grok 4.7 / High (`grok`) | The surveyed catalogue supports the stop. Caught that the first exact-version coexistence check only inspected rows instead of running Cargo. | Verified both real exact-spec invocations, exact remaining tracker/bin sets, unchanged unrelated records and bin hashes, and the unchanged ambiguous-source refusals: “No material blocker remains.” |
 
@@ -28,7 +28,7 @@ and all 21 guard fixtures passed. Hosted/native product acceptance was not start
 no product code changed. The observed tracker, source recording, and exact targeting
 results apply to the disposable fixture and measured Cargo build only.
 
-**Owner decision needed:** close with this evidence (no feature); authorize fixture-only
-adapter work (extra work, no shipping capability); or name a detector for a fresh vendor
-identity survey (potential product path, subject to all remaining gates). No push, PR,
-merge, or publication is implied by accepting A.
+**Owner decision (2026-12-06):** Close M15 with this evidence and move on to M16.
+No fixture-only adapter or new detector was authorized. Reopen Cargo support only for
+a named tool with evidence of an official Cargo install. The closeout PR waits for
+separate merge approval.

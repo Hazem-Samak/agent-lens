@@ -553,7 +553,8 @@ not product eligibility. A fixture is not a vendor distribution and cannot justi
 catalogue row, a Cargo manager, a latest probe, a grant or an Update handler. The
 shipping CLI remains mutation-free (D-022); no Cargo operation is granted under D-021.
 
-**Three choices for the owner (no automatic selection):**
+**Owner decision (2026-12-06): close M15 with the feasibility report, without shipping
+Cargo support.** M16 is next. The options considered at the stop were:
 
 1. **End M15 with this feasibility report.** Cost: no product work; zero Cargo grants;
    the evidence and fixture remain the deliverable. This is the smallest truthful

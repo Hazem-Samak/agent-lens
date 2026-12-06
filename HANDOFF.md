@@ -1,10 +1,9 @@
 # M12 hand-off — safe stop point (2026-11-13)
 
-> **Current milestone status — 2026-12-06:** M15-A stopped at the catalogue identity gate.
-> [The feasibility record](walkthroughs/M15-A-evidence/report.md) documents the contained Cargo
-> fixture and the survey of the 14 bundled detector IDs. No authentic Cargo distribution was
-> evidenced, so no product phase or Cargo grant followed. Resume only after the owner chooses
-> to close at the report, authorize fixture-only work, or name a detector for new research.
+> **Current milestone status — 2026-12-06:** The owner closed M15 after
+> [feasibility](walkthroughs/M15-A-evidence/report.md). No official Cargo install was found
+> for the 14 bundled tools in the channels checked, so no Cargo support shipped. The next
+> product milestone is M16: cached launch, menu bar, and opt-in refresh.
 >
 > **STATUS: HISTORICAL — M12 IS DELIVERED TO `main`.** This file is the 2026-11-13 pause snapshot.
 > Resume tasks 1–5 below were executed the same day. PR #2 (`milestone/m11-catalogue`) merged at
