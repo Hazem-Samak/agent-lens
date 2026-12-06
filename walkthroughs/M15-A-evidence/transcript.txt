@@ -1,0 +1,482 @@
+M15-A Cargo feasibility — sanitized transcript (R2)
+generated_local=2026-12-06T21:20:20+0200
+checkout=d2e8306218849e1687be34eeeaf7f22ac7cbd9a5 milestone/m15-cargo
+host=macOS 27.2.1 arm64
+toolchain=cargo 1.99.1 (5f94df478 2026-08-27); rustc 1.99.1 (58cf8f9c3 2026-10-13)
+driver=cargo-feasibility.py
+note=Host paths are redacted to <TOOLCHAIN>/<CHECKOUT>/<WORKDIR>/<ROOT>/<HOME>; raw and percent-encoded forms are covered. Local registry URLs are redacted to <LOCAL_REGISTRY>. No environment dump, credentials, raw host manifest, personal Cargo/rustup state or real repo path is included.
+note=The two runs are fresh-root driver repeats, not D-014 independent evidence. Coordinator replay and independent reviewer calls are separate.
+note=Recorded run labels are r2-1 (full) and r2-2 (brief); the command shape below uses fresh replay names.
+
+===== EXACT COMMAND SHAPE (relative to the evidence directory; <...> are host inputs) =====
+$ python3 cargo-feasibility.py \
+    --toolchain <TOOLCHAIN> --checkout <CHECKOUT> \
+    --workdir "$(pwd)/../runs/replay-1" --label replay-1
+$ python3 cargo-feasibility.py \
+    --toolchain <TOOLCHAIN> --checkout <CHECKOUT> \
+    --workdir "$(pwd)/../runs/replay-2" --label replay-2 --brief
+
+===== RUN 1 (full streams), fresh workdir, exit 0 =====
+STARTED local=2026-12-06T21:20:03+0200 label=r2-1 workdir=<WORKDIR>
+HOST python=3.15.2 platform=darwin
+CHECK containment.profile.written PASS sha256=bb90ec9d964f803ac4abee6bc0cfa02fb8e2d90d9a46a9e9604cc2a787f07417
+PROFILE key=seatbelt path=<ROOT>/seatbelt.sb sha256=bb90ec9d964f803ac4abee6bc0cfa02fb8e2d90d9a46a9e9604cc2a787f07417
+PROFILE-RULE (version 1)
+PROFILE-RULE (allow default)
+PROFILE-RULE (deny network*)
+PROFILE-RULE (deny file-write*)
+PROFILE-RULE (allow file-write* (subpath "<ROOT>") (literal "/dev/null"))
+PROFILE-RULE (deny file-read* (subpath "<HOME>/.cargo") (subpath "<HOME>/.rustup") (subpath "<CHECKOUT>"))
+PROFILE-RULE (allow file-read* (subpath "<TOOLCHAIN>"))
+CHECK setup.toolchain.cargo.file PASS path=<TOOLCHAIN>/bin/cargo mode=755 sha256=6d576d8058f8ca643e8fce55b64ee3c614ba64c9da2e536bae843e6a2e1f3951
+CHECK setup.toolchain.rustc.file PASS path=<TOOLCHAIN>/bin/rustc mode=755 sha256=1ba7bb8e273bd64125f4048d2ecce530e0a6470e565ab1b3aecf0b82b532f7b1
+CHECK setup.toolchain.git.file PASS path=/usr/bin/git mode=755 sha256=ed6f5284033aa2aae6a58427c25ba3ab119947b40365627b24e5d51a4b70a1cd
+CHECK setup.toolchain.sandbox-exec.file PASS path=/usr/bin/sandbox-exec mode=755 sha256=10cf4a46a575e4747d2419cf343800db0d11ae6e6e9b8415998d3d8f336b2a92
+RUN key=identity.cargo.version argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","--version"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=13
+RUN key=identity.rustc.version argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/rustc","--version"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=24
+RUN key=identity.cargo.verbose argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","-vV"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=12
+RUN key=identity.rustc.verbose argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/rustc","-vV"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=24
+RUN key=identity.git.version argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","/usr/bin/git","--version"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=12
+CHECK setup.toolchain.cargo.pinned PASS observed='cargo 1.99.1 (5f94df478 2026-08-27)' expected='cargo 1.99.1 (5f94df478 2026-08-27)'
+CHECK setup.toolchain.rustc.pinned PASS observed='rustc 1.99.1 (58cf8f9c3 2026-10-13)' expected='rustc 1.99.1 (58cf8f9c3 2026-10-13)'
+CHECK setup.toolchain.cargo.exit PASS
+CHECK setup.toolchain.rustc.exit PASS
+CHECK setup.toolchain.git.exit PASS
+RUN key=containment.write.inside argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","/bin/sh","-c","printf ok > \"$1\"","m15","<ROOT>/containment/inside.txt"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=8
+CHECK containment.write.inside.allowed PASS path=<ROOT>/containment/inside.txt
+RUN key=containment.write.outside argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","/bin/sh","-c","printf escape > \"$1\"","m15","<WORKDIR>/.escape-canary"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=1 timed_out=0 elapsed_ms=8
+STDOUT key=containment.write.outside bytes=0 text=""
+STDERR key=containment.write.outside bytes=92 text="m15: <WORKDIR>/.escape-canary: Operation not permitted\n"
+CHECK containment.write.outside.denied PASS exit=1 timed_out=0 canary_exists=0
+RUN key=containment.network.loopback.control argv=["/usr/bin/curl","-sS","--max-time","3","--noproxy","*","http://127.0.0.1:49715/"] cwd=<ROOT>/cwd sandbox=0 timeout_s=60 exit=0 timed_out=0 elapsed_ms=6
+STDOUT key=containment.network.loopback.control bytes=2 text="ok"
+STDERR key=containment.network.loopback.control bytes=0 text=""
+CHECK containment.network.loopback.control PASS outside listener control exit=0 timed_out=0
+RUN key=containment.network.loopback argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","/usr/bin/curl","-sS","--max-time","3","--noproxy","*","http://127.0.0.1:49715/"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=7 timed_out=0 elapsed_ms=10
+STDOUT key=containment.network.loopback bytes=0 text=""
+STDERR key=containment.network.loopback bytes=91 text="curl: (7) Failed to connect to 127.0.0.1 port 49715 after 0 ms: Couldn't connect to server\n"
+CHECK containment.network.loopback.denied PASS control_exit=0 sandboxed_exit=7
+NOTE containment.observed_vs_policy policy is deny network*, deny writes outside <ROOT>, deny reads of home Cargo/rustup and checkout; observed probes are the in-root write, outside-canary denial and loopback denial
+RUN key=registry.main.git-init argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","/usr/bin/git","init","-q","<ROOT>/registry/index"] cwd=<ROOT> sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=40
+RUN key=registry.main.git-add argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","/usr/bin/git","-C","<ROOT>/registry/index","add","-A"] cwd=<ROOT> sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=21
+RUN key=registry.main.git-commit argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","/usr/bin/git","-C","<ROOT>/registry/index","-c","user.name=m15-fixture","-c","user.email=m15-fixture@example.invalid","commit","-qm","m15 fixture index"] cwd=<ROOT> sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=22
+RUN key=registry.main.git-head argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","/usr/bin/git","-C","<ROOT>/registry/index","rev-parse","HEAD"] cwd=<ROOT> sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=12
+CHECK registry.main.commit PASS commit=55a6b97a13c901dbe59f782adf4bb02ad933ffae index_files=le/ns/lens-cargo-fixture,le/ns/lens-cargo-other
+REGISTRY key=main index=<ROOT>/registry/index commit=55a6b97a13c901dbe59f782adf4bb02ad933ffae files=le/ns/lens-cargo-fixture,le/ns/lens-cargo-other
+RUN key=registry.alt.git-init argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","/usr/bin/git","init","-q","<ROOT>/registry/index-alt"] cwd=<ROOT> sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=14
+RUN key=registry.alt.git-add argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","/usr/bin/git","-C","<ROOT>/registry/index-alt","add","-A"] cwd=<ROOT> sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=13
+RUN key=registry.alt.git-commit argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","/usr/bin/git","-C","<ROOT>/registry/index-alt","-c","user.name=m15-fixture","-c","user.email=m15-fixture@example.invalid","commit","-qm","m15 fixture index"] cwd=<ROOT> sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=19
+RUN key=registry.alt.git-head argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","/usr/bin/git","-C","<ROOT>/registry/index-alt","rev-parse","HEAD"] cwd=<ROOT> sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=12
+CHECK registry.alt.commit PASS commit=d4b92b0e97cb4b6833b30f2e0f1e0c336bfaabff index_files=le/ns/lens-cargo-fixture
+REGISTRY key=alt index=<ROOT>/registry/index-alt commit=d4b92b0e97cb4b6833b30f2e0f1e0c336bfaabff files=le/ns/lens-cargo-fixture
+FIXTURE crate_a={"bins": ["lens-one", "lens-two"], "name": "lens-cargo-fixture", "sha256": "cd0757efc2ab8660dc50bc6d93c3d927fea4429bc102bdd2b269294a67fd86ed", "size": 381, "version": "0.1.0"} crate_b={"bins": ["lens-one", "lens-two"], "name": "lens-cargo-fixture", "sha256": "9aa43b4853eb907f42262b1e3d6ec1242b1f0340c725f3b448b0a4751601cbe4", "size": 381, "version": "0.1.1"} other={"bins": ["lens-other"], "name": "lens-cargo-other", "sha256": "aa2cc3d3afb9b2deb67705cf6b58ed97d889cc2977ac98cb538ad2c31e2e1f74", "size": 348, "version": "0.1.0"}
+ENV HOME=<ROOT>/home
+ENV CARGO_HOME=<ROOT>/cargo-home
+ENV RUSTUP_HOME=<ROOT>/rustup-home
+ENV TMPDIR=<ROOT>/tmp
+ENV XDG_CONFIG_HOME=<ROOT>/xdg-config
+ENV XDG_CACHE_HOME=<ROOT>/xdg-cache
+ENV CARGO_TARGET_DIR=<ROOT>/target
+ENV PATH=<TOOLCHAIN>/bin:/usr/bin:/bin:/usr/sbin:/sbin
+ENV LANG=C
+ENV LC_ALL=C
+ENV TZ=UTC
+ENV RUSTC=<TOOLCHAIN>/bin/rustc
+ENV CC=/usr/bin/cc
+ENV AR=/usr/bin/ar
+ENV CARGO_TERM_COLOR=never
+ENV CARGO_INCREMENTAL=0
+ENV GIT_CONFIG_GLOBAL=/dev/null
+ENV GIT_CONFIG_SYSTEM=/dev/null
+ENV NO_PROXY=*
+RUN key=install.seed argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--root","<ROOT>/roots/seed","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=160
+CHECK install.seed.exit PASS exit=0
+CHECK install.seed.trackers.consistent PASS errors=[] entries=1
+RUN key=install.seed.other argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--root","<ROOT>/roots/seed-other","lens-cargo-other@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=131
+CHECK install.seed.other.exit PASS exit=0
+RUN key=install.seed.version argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--root","<ROOT>/roots/seed-version","lens-cargo-fixture@0.1.1"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=131
+CHECK install.seed.version.exit PASS exit=0
+RUN key=install.main argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--root","<ROOT>/roots/main","--offline","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=48
+CHECK install.main.exit PASS exit=0
+CHECK install.main.entry.exact PASS lens-cargo-fixture 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)
+CHECK install.main.recorded_source.crates_io PASS recorded_source=registry+https://github.com/rust-lang/crates.io-index
+CHECK install.main.recorded_source.local_replacement PASS recorded_source=registry+https://github.com/rust-lang/crates.io-index
+CHECK install.main.bins PASS bins=["lens-one", "lens-two"]
+CHECK install.main.replacement_config PASS config source.local points at <ROOT>/registry/index
+RUN key=install.main.other argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--root","<ROOT>/roots/main","--offline","lens-cargo-other@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=40
+CHECK install.main.other.exit PASS exit=0
+CHECK install.main.other.entry.exact PASS
+CHECK install.main.both_packages PASS entries=2
+SNAPSHOT key=main.before_uninstall root=<ROOT>/roots/main top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=6eae77194747728c3cdfe98dd0e06c72b558291ce95e5bf626129d4ca5cff4ae crates2_sha256=fb8395f5bf58bdb1a95c6c7a67b830522e1311998168be64c13f34c82a1b0b8e bins={"lens-one":{"mode":"0o755","sha256":"5bce5e933557c0cc8d3c41a28e73565bb5e32dcc77a1e74cfde07e2271e6ddb6","size":470552,"type":"regular"},"lens-other":{"mode":"0o755","sha256":"a287f7f3b374299a2c2786c8caaf8b5652a8b03da5a92c186c8b88abd53fe85e","size":470568,"type":"regular"},"lens-two":{"mode":"0o755","sha256":"7a6d1f9f1e72af263c4072c8206ebd9295be4a0c29a54bd510500d007872f994","size":470552,"type":"regular"}}
+MANIFEST key=main.before_uninstall file=.crates.toml sha256=6eae77194747728c3cdfe98dd0e06c72b558291ce95e5bf626129d4ca5cff4ae bytes=224 text="[v1]\n\"lens-cargo-fixture 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)\" = [\n    \"lens-one\",\n    \"lens-two\",\n]\n\"lens-cargo-other 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)\" = [\"lens-other\"]\n"
+MANIFEST key=main.before_uninstall file=.crates2.json sha256=fb8395f5bf58bdb1a95c6c7a67b830522e1311998168be64c13f34c82a1b0b8e bytes=931 text="{\"installs\":{\"lens-cargo-fixture 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)\":{\"version_req\":\"=0.1.0\",\"bins\":[\"lens-one\",\"lens-two\"],\"features\":[],\"all_features\":false,\"no_default_features\":false,\"profile\":\"release\",\"target\":\"aarch64-apple-darwin\",\"rustc\":\"rustc 1.99.1 (58cf8f9c3 2026-10-13)\\nbinary: rustc\\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\\ncommit-date: 2026-10-13\\nhost: aarch64-apple-darwin\\nrelease: 1.99.1\\nLLVM version: 23.1.1\\n\"},\"lens-cargo-other 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)\":{\"version_req\":\"=0.1.0\",\"bins\":[\"lens-other\"],\"features\":[],\"all_features\":false,\"no_default_features\":false,\"profile\":\"release\",\"target\":\"aarch64-apple-darwin\",\"rustc\":\"rustc 1.99.1 (58cf8f9c3 2026-10-13)\\nbinary: rustc\\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\\ncommit-date: 2026-10-13\\nhost: aarch64-apple-darwin\\nrelease: 1.99.1\\nLLVM version: 23.1.1\\n\"}}}"
+RUN key=install.sibling argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--root","<ROOT>/roots/sibling","--offline","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=37
+CHECK install.sibling.exit PASS exit=0
+RUN key=install.version argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--root","<ROOT>/roots/version","--offline","lens-cargo-fixture@0.1.1"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=36
+CHECK install.version.exit PASS exit=0
+CHECK install.version.entry.exact PASS
+RUN key=roots.explicit argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--config","<ROOT>/cargo-home/config-explicit.toml","--root","<ROOT>/roots/explicit","--offline","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=36
+CHECK roots.explicit.exit PASS exit=0
+CHECK roots.explicit.wins PASS recorded source root=lens-cargo-fixture 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)
+CHECK roots.explicit.env_root_untouched PASS CARGO_INSTALL_ROOT was set but --root was explicit
+CHECK roots.explicit.config_root_untouched PASS config [install].root was set but --root was explicit
+RUN key=roots.env argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--config","<ROOT>/cargo-home/config-env.toml","--offline","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=37
+CHECK roots.env.exit PASS exit=0
+CHECK roots.env.wins PASS CARGO_INSTALL_ROOT selected
+CHECK roots.env.config_root_untouched PASS config [install].root lost to CARGO_INSTALL_ROOT
+RUN key=roots.config argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--config","<ROOT>/cargo-home/config-config.toml","--offline","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=37
+CHECK roots.config.exit PASS exit=0
+CHECK roots.config.selected PASS config [install].root selected
+RUN key=roots.cargo_home argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=127
+CHECK roots.cargo_home.exit PASS exit=0
+CHECK roots.cargo_home.default_root PASS default root under $CARGO_HOME
+RUN key=roots.home_cargo argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=141
+CHECK roots.home_cargo.exit PASS exit=0
+CHECK roots.home_cargo.default_root PASS default root under $HOME/.cargo
+RUN key=recipes.default argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--root","<ROOT>/roots/recipe-default","--offline","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=117
+RUN key=recipes.bins argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--root","<ROOT>/roots/recipe-bins","--offline","--bins","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=36
+CHECK recipes.exit PASS default=0 bins=0
+CHECK recipes.records_identical PASS v2_equal=1 v1_equal=1 files_equal=1
+RUN key=source.local argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--config","<ROOT>/cargo-home/config-registries.toml","--registry","localfile","--root","<ROOT>/roots/source-local","--offline","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=120
+CHECK source.local.exit PASS exit=0
+CHECK source.local.recorded_source PASS registry+<LOCAL_REGISTRY>/registry/index
+RUN key=source.alt argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--config","<ROOT>/cargo-home/config-registries.toml","--registry","localalt","--root","<ROOT>/roots/source-alt","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=143
+CHECK source.alt.exit PASS exit=0
+CHECK source.alt.recorded_source_distinct PASS registry+<LOCAL_REGISTRY>/registry/index-alt
+RUN key=coexist.version.first argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--root","<ROOT>/roots/coexist-version","--offline","--bin","lens-one","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=36
+STDOUT key=coexist.version.first bytes=0 text=""
+STDERR key=coexist.version.first bytes=438 text="  Installing lens-cargo-fixture v0.1.0\n    Finished `release` profile [optimized] target(s) in 0.02s\n  Installing <ROOT>/roots/coexist-version/bin/lens-one\n   Installed package `lens-cargo-fixture v0.1.0` (executable `lens-one`)\nwarning: be sure to add `<ROOT>/roots/coexist-version/bin` to your PATH to be able to run the installed binaries\n"
+CHECK coexist.version.first.exit PASS exit=0
+SNAPSHOT key=coexist.version.after_first root=<ROOT>/roots/coexist-version top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=fda232400ee23376f91005d7647e74a363b3ab79b28354ac9a4c56062cc2deb7 crates2_sha256=62a9c5f62d9de0d2793cf5f94515e0981680a1a412e367e1f00062b6ddef2a5f bins={"lens-one":{"mode":"0o755","sha256":"5bce5e933557c0cc8d3c41a28e73565bb5e32dcc77a1e74cfde07e2271e6ddb6","size":470552,"type":"regular"}}
+MANIFEST key=coexist.version.after_first file=.crates.toml sha256=fda232400ee23376f91005d7647e74a363b3ab79b28354ac9a4c56062cc2deb7 bytes=103 text="[v1]\n\"lens-cargo-fixture 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)\" = [\"lens-one\"]\n"
+MANIFEST key=coexist.version.after_first file=.crates2.json sha256=62a9c5f62d9de0d2793cf5f94515e0981680a1a412e367e1f00062b6ddef2a5f bytes=467 text="{\"installs\":{\"lens-cargo-fixture 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)\":{\"version_req\":\"=0.1.0\",\"bins\":[\"lens-one\"],\"features\":[],\"all_features\":false,\"no_default_features\":false,\"profile\":\"release\",\"target\":\"aarch64-apple-darwin\",\"rustc\":\"rustc 1.99.1 (58cf8f9c3 2026-10-13)\\nbinary: rustc\\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\\ncommit-date: 2026-10-13\\nhost: aarch64-apple-darwin\\nrelease: 1.99.1\\nLLVM version: 23.1.1\\n\"}}}"
+RUN key=coexist.version.second argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--root","<ROOT>/roots/coexist-version","--offline","--bin","lens-two","lens-cargo-fixture@0.1.1"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=42
+STDOUT key=coexist.version.second bytes=0 text=""
+STDERR key=coexist.version.second bytes=438 text="  Installing lens-cargo-fixture v0.1.1\n    Finished `release` profile [optimized] target(s) in 0.02s\n  Installing <ROOT>/roots/coexist-version/bin/lens-two\n   Installed package `lens-cargo-fixture v0.1.1` (executable `lens-two`)\nwarning: be sure to add `<ROOT>/roots/coexist-version/bin` to your PATH to be able to run the installed binaries\n"
+CHECK coexist.version.second.exit PASS exit=0
+SNAPSHOT key=coexist.version.after_second root=<ROOT>/roots/coexist-version top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=95decdf98a81da8c4ca10a8feb5bf4f45eb3105dc74833db50a6fa6b6ff41fff crates2_sha256=fcc1890a1ccc30fc0cc0b7ca8eb7df10c47ec9f49408ef3729f3dd0bc11379cb bins={"lens-one":{"mode":"0o755","sha256":"5bce5e933557c0cc8d3c41a28e73565bb5e32dcc77a1e74cfde07e2271e6ddb6","size":470552,"type":"regular"},"lens-two":{"mode":"0o755","sha256":"e684225bac16626f4950a034cc7de43d8d296f582d702f94286f01c833e0db4c","size":470552,"type":"regular"}}
+MANIFEST key=coexist.version.after_second file=.crates.toml sha256=95decdf98a81da8c4ca10a8feb5bf4f45eb3105dc74833db50a6fa6b6ff41fff bytes=201 text="[v1]\n\"lens-cargo-fixture 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)\" = [\"lens-one\"]\n\"lens-cargo-fixture 0.1.1 (registry+https://github.com/rust-lang/crates.io-index)\" = [\"lens-two\"]\n"
+MANIFEST key=coexist.version.after_second file=.crates2.json sha256=fcc1890a1ccc30fc0cc0b7ca8eb7df10c47ec9f49408ef3729f3dd0bc11379cb bytes=920 text="{\"installs\":{\"lens-cargo-fixture 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)\":{\"version_req\":\"=0.1.0\",\"bins\":[\"lens-one\"],\"features\":[],\"all_features\":false,\"no_default_features\":false,\"profile\":\"release\",\"target\":\"aarch64-apple-darwin\",\"rustc\":\"rustc 1.99.1 (58cf8f9c3 2026-10-13)\\nbinary: rustc\\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\\ncommit-date: 2026-10-13\\nhost: aarch64-apple-darwin\\nrelease: 1.99.1\\nLLVM version: 23.1.1\\n\"},\"lens-cargo-fixture 0.1.1 (registry+https://github.com/rust-lang/crates.io-index)\":{\"version_req\":\"=0.1.1\",\"bins\":[\"lens-two\"],\"features\":[],\"all_features\":false,\"no_default_features\":false,\"profile\":\"release\",\"target\":\"aarch64-apple-darwin\",\"rustc\":\"rustc 1.99.1 (58cf8f9c3 2026-10-13)\\nbinary: rustc\\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\\ncommit-date: 2026-10-13\\nhost: aarch64-apple-darwin\\nrelease: 1.99.1\\nLLVM version: 23.1.1\\n\"}}}"
+CHECK coexist.version.both_entries PASS v2_entries=2 v1_entries=2
+CHECK coexist.version.separate_bins PASS bins=["lens-one", "lens-two"]
+CHECK coexist.version.distinct_ids PASS 0.1.0 and 0.1.1 records both present
+RUN key=coexist.source.first argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--config","<ROOT>/cargo-home/config-registries.toml","--registry","localfile","--root","<ROOT>/roots/coexist-source","--bin","lens-one","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=46
+STDOUT key=coexist.source.first bytes=0 text=""
+STDERR key=coexist.source.first bytes=513 text="    Updating `localfile` index\n  Installing lens-cargo-fixture v0.1.0 (registry `localfile`)\n    Finished `release` profile [optimized] target(s) in 0.03s\n  Installing <ROOT>/roots/coexist-source/bin/lens-one\n   Installed package `lens-cargo-fixture v0.1.0 (registry `localfile`)` (executable `lens-one`)\nwarning: be sure to add `<ROOT>/roots/coexist-source/bin` to your PATH to be able to run the installed binaries\n"
+CHECK coexist.source.first.exit PASS exit=0
+SNAPSHOT key=coexist.source.after_first root=<ROOT>/roots/coexist-source top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=950ce77a29d448c483c8b7426713154e5f6f971b2eaab6ddadcabfda5590766c crates2_sha256=be473971ac6bb53b8195f872356d594839cad84a05e32357e566f9e31bb25d0f bins={"lens-one":{"mode":"0o755","sha256":"30141fc6bb70c6341daa99aae1d6f9bd2e771e70988b11dfe3c2a723428c310e","size":470552,"type":"regular"}}
+MANIFEST key=coexist.source.after_first file=.crates.toml sha256=950ce77a29d448c483c8b7426713154e5f6f971b2eaab6ddadcabfda5590766c bytes=135 text="[v1]\n\"lens-cargo-fixture 0.1.0 (registry+<LOCAL_REGISTRY>/registry/index)\" = [\"lens-one\"]\n"
+MANIFEST key=coexist.source.after_first file=.crates2.json sha256=be473971ac6bb53b8195f872356d594839cad84a05e32357e566f9e31bb25d0f bytes=499 text="{\"installs\":{\"lens-cargo-fixture 0.1.0 (registry+<LOCAL_REGISTRY>/registry/index)\":{\"version_req\":\"=0.1.0\",\"bins\":[\"lens-one\"],\"features\":[],\"all_features\":false,\"no_default_features\":false,\"profile\":\"release\",\"target\":\"aarch64-apple-darwin\",\"rustc\":\"rustc 1.99.1 (58cf8f9c3 2026-10-13)\\nbinary: rustc\\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\\ncommit-date: 2026-10-13\\nhost: aarch64-apple-darwin\\nrelease: 1.99.1\\nLLVM version: 23.1.1\\n\"}}}"
+RUN key=coexist.source.second argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--config","<ROOT>/cargo-home/config-registries.toml","--registry","localalt","--root","<ROOT>/roots/coexist-source","--bin","lens-two","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=44
+STDOUT key=coexist.source.second bytes=0 text=""
+STDERR key=coexist.source.second bytes=510 text="    Updating `localalt` index\n  Installing lens-cargo-fixture v0.1.0 (registry `localalt`)\n    Finished `release` profile [optimized] target(s) in 0.03s\n  Installing <ROOT>/roots/coexist-source/bin/lens-two\n   Installed package `lens-cargo-fixture v0.1.0 (registry `localalt`)` (executable `lens-two`)\nwarning: be sure to add `<ROOT>/roots/coexist-source/bin` to your PATH to be able to run the installed binaries\n"
+CHECK coexist.source.second.exit PASS exit=0
+SNAPSHOT key=coexist.source.after_second root=<ROOT>/roots/coexist-source top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=171a987f8ffa9a8f9f8366ebd037e741cedaec889adf89963b8f0fbbd5cd9c6d crates2_sha256=cf3315ab72662c36c5cfd932d7b6e287ddfcce1e73ae7c9c5bf4c821a8e40854 bins={"lens-one":{"mode":"0o755","sha256":"30141fc6bb70c6341daa99aae1d6f9bd2e771e70988b11dfe3c2a723428c310e","size":470552,"type":"regular"},"lens-two":{"mode":"0o755","sha256":"c181a9034418951b984ee84a0eb329b500e4dccd46fea8502822f8d1cac2ca14","size":470552,"type":"regular"}}
+MANIFEST key=coexist.source.after_second file=.crates.toml sha256=171a987f8ffa9a8f9f8366ebd037e741cedaec889adf89963b8f0fbbd5cd9c6d bytes=269 text="[v1]\n\"lens-cargo-fixture 0.1.0 (registry+<LOCAL_REGISTRY>/registry/index)\" = [\"lens-one\"]\n\"lens-cargo-fixture 0.1.0 (registry+<LOCAL_REGISTRY>/registry/index-alt)\" = [\"lens-two\"]\n"
+MANIFEST key=coexist.source.after_second file=.crates2.json sha256=cf3315ab72662c36c5cfd932d7b6e287ddfcce1e73ae7c9c5bf4c821a8e40854 bytes=988 text="{\"installs\":{\"lens-cargo-fixture 0.1.0 (registry+<LOCAL_REGISTRY>/registry/index)\":{\"version_req\":\"=0.1.0\",\"bins\":[\"lens-one\"],\"features\":[],\"all_features\":false,\"no_default_features\":false,\"profile\":\"release\",\"target\":\"aarch64-apple-darwin\",\"rustc\":\"rustc 1.99.1 (58cf8f9c3 2026-10-13)\\nbinary: rustc\\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\\ncommit-date: 2026-10-13\\nhost: aarch64-apple-darwin\\nrelease: 1.99.1\\nLLVM version: 23.1.1\\n\"},\"lens-cargo-fixture 0.1.0 (registry+<LOCAL_REGISTRY>/registry/index-alt)\":{\"version_req\":\"=0.1.0\",\"bins\":[\"lens-two\"],\"features\":[],\"all_features\":false,\"no_default_features\":false,\"profile\":\"release\",\"target\":\"aarch64-apple-darwin\",\"rustc\":\"rustc 1.99.1 (58cf8f9c3 2026-10-13)\\nbinary: rustc\\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\\ncommit-date: 2026-10-13\\nhost: aarch64-apple-darwin\\nrelease: 1.99.1\\nLLVM version: 23.1.1\\n\"}}}"
+CHECK coexist.source.both_entries PASS v2_entries=2 v1_entries=2
+CHECK coexist.source.separate_bins PASS bins=["lens-one", "lens-two"]
+CHECK coexist.source.distinct_sources PASS localfile and localalt records both present
+RUN key=ambiguity.version.name_only argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","uninstall","--offline","--root","<ROOT>/roots/ambiguity-version-copy","lens-cargo-fixture"] cwd=<ROOT>/cwd sandbox=1 timeout_s=120 exit=101 timed_out=0 elapsed_ms=13
+STDOUT key=ambiguity.version.name_only bytes=0 text=""
+STDERR key=ambiguity.version.name_only bytes=176 text="error: specification `lens-cargo-fixture` is ambiguous\nhelp: re-run this command with one of the following specifications\n  lens-cargo-fixture@0.1.0\n  lens-cargo-fixture@0.1.1\n"
+SNAPSHOT key=ambiguity.version.name_only.before root=<ROOT>/roots/ambiguity-version-copy top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=95decdf98a81da8c4ca10a8feb5bf4f45eb3105dc74833db50a6fa6b6ff41fff crates2_sha256=fcc1890a1ccc30fc0cc0b7ca8eb7df10c47ec9f49408ef3729f3dd0bc11379cb bins={"lens-one":{"mode":"0o755","sha256":"5bce5e933557c0cc8d3c41a28e73565bb5e32dcc77a1e74cfde07e2271e6ddb6","size":470552,"type":"regular"},"lens-two":{"mode":"0o755","sha256":"e684225bac16626f4950a034cc7de43d8d296f582d702f94286f01c833e0db4c","size":470552,"type":"regular"}}
+MANIFEST key=ambiguity.version.name_only.before file=.crates.toml sha256=95decdf98a81da8c4ca10a8feb5bf4f45eb3105dc74833db50a6fa6b6ff41fff bytes=201 text="[v1]\n\"lens-cargo-fixture 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)\" = [\"lens-one\"]\n\"lens-cargo-fixture 0.1.1 (registry+https://github.com/rust-lang/crates.io-index)\" = [\"lens-two\"]\n"
+MANIFEST key=ambiguity.version.name_only.before file=.crates2.json sha256=fcc1890a1ccc30fc0cc0b7ca8eb7df10c47ec9f49408ef3729f3dd0bc11379cb bytes=920 text="{\"installs\":{\"lens-cargo-fixture 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)\":{\"version_req\":\"=0.1.0\",\"bins\":[\"lens-one\"],\"features\":[],\"all_features\":false,\"no_default_features\":false,\"profile\":\"release\",\"target\":\"aarch64-apple-darwin\",\"rustc\":\"rustc 1.99.1 (58cf8f9c3 2026-10-13)\\nbinary: rustc\\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\\ncommit-date: 2026-10-13\\nhost: aarch64-apple-darwin\\nrelease: 1.99.1\\nLLVM version: 23.1.1\\n\"},\"lens-cargo-fixture 0.1.1 (registry+https://github.com/rust-lang/crates.io-index)\":{\"version_req\":\"=0.1.1\",\"bins\":[\"lens-two\"],\"features\":[],\"all_features\":false,\"no_default_features\":false,\"profile\":\"release\",\"target\":\"aarch64-apple-darwin\",\"rustc\":\"rustc 1.99.1 (58cf8f9c3 2026-10-13)\\nbinary: rustc\\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\\ncommit-date: 2026-10-13\\nhost: aarch64-apple-darwin\\nrelease: 1.99.1\\nLLVM version: 23.1.1\\n\"}}}"
+SNAPSHOT key=ambiguity.version.name_only.after root=<ROOT>/roots/ambiguity-version-copy top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=95decdf98a81da8c4ca10a8feb5bf4f45eb3105dc74833db50a6fa6b6ff41fff crates2_sha256=fcc1890a1ccc30fc0cc0b7ca8eb7df10c47ec9f49408ef3729f3dd0bc11379cb bins={"lens-one":{"mode":"0o755","sha256":"5bce5e933557c0cc8d3c41a28e73565bb5e32dcc77a1e74cfde07e2271e6ddb6","size":470552,"type":"regular"},"lens-two":{"mode":"0o755","sha256":"e684225bac16626f4950a034cc7de43d8d296f582d702f94286f01c833e0db4c","size":470552,"type":"regular"}}
+MANIFEST key=ambiguity.version.name_only.after file=.crates.toml sha256=95decdf98a81da8c4ca10a8feb5bf4f45eb3105dc74833db50a6fa6b6ff41fff bytes=201 text="[v1]\n\"lens-cargo-fixture 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)\" = [\"lens-one\"]\n\"lens-cargo-fixture 0.1.1 (registry+https://github.com/rust-lang/crates.io-index)\" = [\"lens-two\"]\n"
+MANIFEST key=ambiguity.version.name_only.after file=.crates2.json sha256=fcc1890a1ccc30fc0cc0b7ca8eb7df10c47ec9f49408ef3729f3dd0bc11379cb bytes=920 text="{\"installs\":{\"lens-cargo-fixture 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)\":{\"version_req\":\"=0.1.0\",\"bins\":[\"lens-one\"],\"features\":[],\"all_features\":false,\"no_default_features\":false,\"profile\":\"release\",\"target\":\"aarch64-apple-darwin\",\"rustc\":\"rustc 1.99.1 (58cf8f9c3 2026-10-13)\\nbinary: rustc\\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\\ncommit-date: 2026-10-13\\nhost: aarch64-apple-darwin\\nrelease: 1.99.1\\nLLVM version: 23.1.1\\n\"},\"lens-cargo-fixture 0.1.1 (registry+https://github.com/rust-lang/crates.io-index)\":{\"version_req\":\"=0.1.1\",\"bins\":[\"lens-two\"],\"features\":[],\"all_features\":false,\"no_default_features\":false,\"profile\":\"release\",\"target\":\"aarch64-apple-darwin\",\"rustc\":\"rustc 1.99.1 (58cf8f9c3 2026-10-13)\\nbinary: rustc\\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\\ncommit-date: 2026-10-13\\nhost: aarch64-apple-darwin\\nrelease: 1.99.1\\nLLVM version: 23.1.1\\n\"}}}"
+CHECK ambiguity.version.name_only.refused PASS exit=101 timed_out=0 stderr_has_ambiguous=1
+CHECK ambiguity.version.name_only.no_change PASS both tracker bodies and live bin hashes unchanged
+CHECK ambiguity.version.exact_spec_unique PASS name@version is unique for each of the two version records; not treated as ambiguous
+RUN key=ambiguity.source.name_only argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","uninstall","--offline","--root","<ROOT>/roots/ambiguity-source-copy","lens-cargo-fixture"] cwd=<ROOT>/cwd sandbox=1 timeout_s=120 exit=101 timed_out=0 elapsed_ms=12
+STDOUT key=ambiguity.source.name_only bytes=0 text=""
+STDERR key=ambiguity.source.name_only bytes=352 text="error: specification `lens-cargo-fixture` is ambiguous\nhelp: re-run this command with one of the following specifications\n  registry+<LOCAL_REGISTRY>/registry/index#lens-cargo-fixture@0.1.0\n  registry+<LOCAL_REGISTRY>/registry/index-alt#lens-cargo-fixture@0.1.0\n"
+SNAPSHOT key=ambiguity.source.name_only.before root=<ROOT>/roots/ambiguity-source-copy top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=171a987f8ffa9a8f9f8366ebd037e741cedaec889adf89963b8f0fbbd5cd9c6d crates2_sha256=cf3315ab72662c36c5cfd932d7b6e287ddfcce1e73ae7c9c5bf4c821a8e40854 bins={"lens-one":{"mode":"0o755","sha256":"30141fc6bb70c6341daa99aae1d6f9bd2e771e70988b11dfe3c2a723428c310e","size":470552,"type":"regular"},"lens-two":{"mode":"0o755","sha256":"c181a9034418951b984ee84a0eb329b500e4dccd46fea8502822f8d1cac2ca14","size":470552,"type":"regular"}}
+MANIFEST key=ambiguity.source.name_only.before file=.crates.toml sha256=171a987f8ffa9a8f9f8366ebd037e741cedaec889adf89963b8f0fbbd5cd9c6d bytes=269 text="[v1]\n\"lens-cargo-fixture 0.1.0 (registry+<LOCAL_REGISTRY>/registry/index)\" = [\"lens-one\"]\n\"lens-cargo-fixture 0.1.0 (registry+<LOCAL_REGISTRY>/registry/index-alt)\" = [\"lens-two\"]\n"
+MANIFEST key=ambiguity.source.name_only.before file=.crates2.json sha256=cf3315ab72662c36c5cfd932d7b6e287ddfcce1e73ae7c9c5bf4c821a8e40854 bytes=988 text="{\"installs\":{\"lens-cargo-fixture 0.1.0 (registry+<LOCAL_REGISTRY>/registry/index)\":{\"version_req\":\"=0.1.0\",\"bins\":[\"lens-one\"],\"features\":[],\"all_features\":false,\"no_default_features\":false,\"profile\":\"release\",\"target\":\"aarch64-apple-darwin\",\"rustc\":\"rustc 1.99.1 (58cf8f9c3 2026-10-13)\\nbinary: rustc\\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\\ncommit-date: 2026-10-13\\nhost: aarch64-apple-darwin\\nrelease: 1.99.1\\nLLVM version: 23.1.1\\n\"},\"lens-cargo-fixture 0.1.0 (registry+<LOCAL_REGISTRY>/registry/index-alt)\":{\"version_req\":\"=0.1.0\",\"bins\":[\"lens-two\"],\"features\":[],\"all_features\":false,\"no_default_features\":false,\"profile\":\"release\",\"target\":\"aarch64-apple-darwin\",\"rustc\":\"rustc 1.99.1 (58cf8f9c3 2026-10-13)\\nbinary: rustc\\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\\ncommit-date: 2026-10-13\\nhost: aarch64-apple-darwin\\nrelease: 1.99.1\\nLLVM version: 23.1.1\\n\"}}}"
+SNAPSHOT key=ambiguity.source.name_only.after root=<ROOT>/roots/ambiguity-source-copy top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=171a987f8ffa9a8f9f8366ebd037e741cedaec889adf89963b8f0fbbd5cd9c6d crates2_sha256=cf3315ab72662c36c5cfd932d7b6e287ddfcce1e73ae7c9c5bf4c821a8e40854 bins={"lens-one":{"mode":"0o755","sha256":"30141fc6bb70c6341daa99aae1d6f9bd2e771e70988b11dfe3c2a723428c310e","size":470552,"type":"regular"},"lens-two":{"mode":"0o755","sha256":"c181a9034418951b984ee84a0eb329b500e4dccd46fea8502822f8d1cac2ca14","size":470552,"type":"regular"}}
+MANIFEST key=ambiguity.source.name_only.after file=.crates.toml sha256=171a987f8ffa9a8f9f8366ebd037e741cedaec889adf89963b8f0fbbd5cd9c6d bytes=269 text="[v1]\n\"lens-cargo-fixture 0.1.0 (registry+<LOCAL_REGISTRY>/registry/index)\" = [\"lens-one\"]\n\"lens-cargo-fixture 0.1.0 (registry+<LOCAL_REGISTRY>/registry/index-alt)\" = [\"lens-two\"]\n"
+MANIFEST key=ambiguity.source.name_only.after file=.crates2.json sha256=cf3315ab72662c36c5cfd932d7b6e287ddfcce1e73ae7c9c5bf4c821a8e40854 bytes=988 text="{\"installs\":{\"lens-cargo-fixture 0.1.0 (registry+<LOCAL_REGISTRY>/registry/index)\":{\"version_req\":\"=0.1.0\",\"bins\":[\"lens-one\"],\"features\":[],\"all_features\":false,\"no_default_features\":false,\"profile\":\"release\",\"target\":\"aarch64-apple-darwin\",\"rustc\":\"rustc 1.99.1 (58cf8f9c3 2026-10-13)\\nbinary: rustc\\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\\ncommit-date: 2026-10-13\\nhost: aarch64-apple-darwin\\nrelease: 1.99.1\\nLLVM version: 23.1.1\\n\"},\"lens-cargo-fixture 0.1.0 (registry+<LOCAL_REGISTRY>/registry/index-alt)\":{\"version_req\":\"=0.1.0\",\"bins\":[\"lens-two\"],\"features\":[],\"all_features\":false,\"no_default_features\":false,\"profile\":\"release\",\"target\":\"aarch64-apple-darwin\",\"rustc\":\"rustc 1.99.1 (58cf8f9c3 2026-10-13)\\nbinary: rustc\\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\\ncommit-date: 2026-10-13\\nhost: aarch64-apple-darwin\\nrelease: 1.99.1\\nLLVM version: 23.1.1\\n\"}}}"
+CHECK ambiguity.source.name_only.refused PASS exit=101 timed_out=0 stderr_has_ambiguous=1
+CHECK ambiguity.source.name_only.no_change PASS both tracker bodies and live bin hashes unchanged
+RUN key=ambiguity.source.name_version argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","uninstall","--offline","--root","<ROOT>/roots/ambiguity-source-copy","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=120 exit=101 timed_out=0 elapsed_ms=13
+STDOUT key=ambiguity.source.name_version bytes=0 text=""
+STDERR key=ambiguity.source.name_version bytes=358 text="error: specification `lens-cargo-fixture@0.1.0` is ambiguous\nhelp: re-run this command with one of the following specifications\n  registry+<LOCAL_REGISTRY>/registry/index#lens-cargo-fixture@0.1.0\n  registry+<LOCAL_REGISTRY>/registry/index-alt#lens-cargo-fixture@0.1.0\n"
+SNAPSHOT key=ambiguity.source.name_version.before root=<ROOT>/roots/ambiguity-source-copy top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=171a987f8ffa9a8f9f8366ebd037e741cedaec889adf89963b8f0fbbd5cd9c6d crates2_sha256=cf3315ab72662c36c5cfd932d7b6e287ddfcce1e73ae7c9c5bf4c821a8e40854 bins={"lens-one":{"mode":"0o755","sha256":"30141fc6bb70c6341daa99aae1d6f9bd2e771e70988b11dfe3c2a723428c310e","size":470552,"type":"regular"},"lens-two":{"mode":"0o755","sha256":"c181a9034418951b984ee84a0eb329b500e4dccd46fea8502822f8d1cac2ca14","size":470552,"type":"regular"}}
+MANIFEST key=ambiguity.source.name_version.before file=.crates.toml sha256=171a987f8ffa9a8f9f8366ebd037e741cedaec889adf89963b8f0fbbd5cd9c6d bytes=269 text="[v1]\n\"lens-cargo-fixture 0.1.0 (registry+<LOCAL_REGISTRY>/registry/index)\" = [\"lens-one\"]\n\"lens-cargo-fixture 0.1.0 (registry+<LOCAL_REGISTRY>/registry/index-alt)\" = [\"lens-two\"]\n"
+MANIFEST key=ambiguity.source.name_version.before file=.crates2.json sha256=cf3315ab72662c36c5cfd932d7b6e287ddfcce1e73ae7c9c5bf4c821a8e40854 bytes=988 text="{\"installs\":{\"lens-cargo-fixture 0.1.0 (registry+<LOCAL_REGISTRY>/registry/index)\":{\"version_req\":\"=0.1.0\",\"bins\":[\"lens-one\"],\"features\":[],\"all_features\":false,\"no_default_features\":false,\"profile\":\"release\",\"target\":\"aarch64-apple-darwin\",\"rustc\":\"rustc 1.99.1 (58cf8f9c3 2026-10-13)\\nbinary: rustc\\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\\ncommit-date: 2026-10-13\\nhost: aarch64-apple-darwin\\nrelease: 1.99.1\\nLLVM version: 23.1.1\\n\"},\"lens-cargo-fixture 0.1.0 (registry+<LOCAL_REGISTRY>/registry/index-alt)\":{\"version_req\":\"=0.1.0\",\"bins\":[\"lens-two\"],\"features\":[],\"all_features\":false,\"no_default_features\":false,\"profile\":\"release\",\"target\":\"aarch64-apple-darwin\",\"rustc\":\"rustc 1.99.1 (58cf8f9c3 2026-10-13)\\nbinary: rustc\\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\\ncommit-date: 2026-10-13\\nhost: aarch64-apple-darwin\\nrelease: 1.99.1\\nLLVM version: 23.1.1\\n\"}}}"
+SNAPSHOT key=ambiguity.source.name_version.after root=<ROOT>/roots/ambiguity-source-copy top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=171a987f8ffa9a8f9f8366ebd037e741cedaec889adf89963b8f0fbbd5cd9c6d crates2_sha256=cf3315ab72662c36c5cfd932d7b6e287ddfcce1e73ae7c9c5bf4c821a8e40854 bins={"lens-one":{"mode":"0o755","sha256":"30141fc6bb70c6341daa99aae1d6f9bd2e771e70988b11dfe3c2a723428c310e","size":470552,"type":"regular"},"lens-two":{"mode":"0o755","sha256":"c181a9034418951b984ee84a0eb329b500e4dccd46fea8502822f8d1cac2ca14","size":470552,"type":"regular"}}
+MANIFEST key=ambiguity.source.name_version.after file=.crates.toml sha256=171a987f8ffa9a8f9f8366ebd037e741cedaec889adf89963b8f0fbbd5cd9c6d bytes=269 text="[v1]\n\"lens-cargo-fixture 0.1.0 (registry+<LOCAL_REGISTRY>/registry/index)\" = [\"lens-one\"]\n\"lens-cargo-fixture 0.1.0 (registry+<LOCAL_REGISTRY>/registry/index-alt)\" = [\"lens-two\"]\n"
+MANIFEST key=ambiguity.source.name_version.after file=.crates2.json sha256=cf3315ab72662c36c5cfd932d7b6e287ddfcce1e73ae7c9c5bf4c821a8e40854 bytes=988 text="{\"installs\":{\"lens-cargo-fixture 0.1.0 (registry+<LOCAL_REGISTRY>/registry/index)\":{\"version_req\":\"=0.1.0\",\"bins\":[\"lens-one\"],\"features\":[],\"all_features\":false,\"no_default_features\":false,\"profile\":\"release\",\"target\":\"aarch64-apple-darwin\",\"rustc\":\"rustc 1.99.1 (58cf8f9c3 2026-10-13)\\nbinary: rustc\\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\\ncommit-date: 2026-10-13\\nhost: aarch64-apple-darwin\\nrelease: 1.99.1\\nLLVM version: 23.1.1\\n\"},\"lens-cargo-fixture 0.1.0 (registry+<LOCAL_REGISTRY>/registry/index-alt)\":{\"version_req\":\"=0.1.0\",\"bins\":[\"lens-two\"],\"features\":[],\"all_features\":false,\"no_default_features\":false,\"profile\":\"release\",\"target\":\"aarch64-apple-darwin\",\"rustc\":\"rustc 1.99.1 (58cf8f9c3 2026-10-13)\\nbinary: rustc\\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\\ncommit-date: 2026-10-13\\nhost: aarch64-apple-darwin\\nrelease: 1.99.1\\nLLVM version: 23.1.1\\n\"}}}"
+CHECK ambiguity.source.name_version.refused PASS exit=101 timed_out=0 stderr_has_ambiguous=1
+CHECK ambiguity.source.name_version.no_change PASS both tracker bodies and live bin hashes unchanged
+RUN key=name_only.install argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--root","<ROOT>/roots/name-only","--offline","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=36
+RUN key=name_only.uninstall argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","uninstall","--offline","--root","<ROOT>/roots/name-only","lens-cargo-fixture"] cwd=<ROOT>/cwd sandbox=1 timeout_s=120 exit=0 timed_out=0 elapsed_ms=13
+CHECK name_only.uninstall.accepted PASS exit=0 (unambiguous one-name case)
+RUN key=uninstall.wrong_spec argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","uninstall","--offline","--root","<ROOT>/roots/main","lens-cargo-fixture@0.1.1"] cwd=<ROOT>/cwd sandbox=1 timeout_s=120 exit=101 timed_out=0 elapsed_ms=12
+STDOUT key=uninstall.wrong_spec bytes=0 text=""
+STDERR key=uninstall.wrong_spec bytes=165 text="error: package ID specification `lens-cargo-fixture@0.1.1` did not match any packages\nhelp: there are similar package ID specifications:\n\n  lens-cargo-fixture@0.1.0\n"
+CHECK uninstall.wrong_spec.red PASS exit=101 timed_out=0 expected_no_match_error=1
+CHECK uninstall.wrong_spec.no_change PASS main manifest/bin hashes unchanged
+SNAPSHOT key=main.after_wrong_spec root=<ROOT>/roots/main top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=6eae77194747728c3cdfe98dd0e06c72b558291ce95e5bf626129d4ca5cff4ae crates2_sha256=fb8395f5bf58bdb1a95c6c7a67b830522e1311998168be64c13f34c82a1b0b8e bins={"lens-one":{"mode":"0o755","sha256":"5bce5e933557c0cc8d3c41a28e73565bb5e32dcc77a1e74cfde07e2271e6ddb6","size":470552,"type":"regular"},"lens-other":{"mode":"0o755","sha256":"a287f7f3b374299a2c2786c8caaf8b5652a8b03da5a92c186c8b88abd53fe85e","size":470568,"type":"regular"},"lens-two":{"mode":"0o755","sha256":"7a6d1f9f1e72af263c4072c8206ebd9295be4a0c29a54bd510500d007872f994","size":470552,"type":"regular"}}
+MANIFEST key=main.after_wrong_spec file=.crates.toml sha256=6eae77194747728c3cdfe98dd0e06c72b558291ce95e5bf626129d4ca5cff4ae bytes=224 text="[v1]\n\"lens-cargo-fixture 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)\" = [\n    \"lens-one\",\n    \"lens-two\",\n]\n\"lens-cargo-other 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)\" = [\"lens-other\"]\n"
+MANIFEST key=main.after_wrong_spec file=.crates2.json sha256=fb8395f5bf58bdb1a95c6c7a67b830522e1311998168be64c13f34c82a1b0b8e bytes=931 text="{\"installs\":{\"lens-cargo-fixture 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)\":{\"version_req\":\"=0.1.0\",\"bins\":[\"lens-one\",\"lens-two\"],\"features\":[],\"all_features\":false,\"no_default_features\":false,\"profile\":\"release\",\"target\":\"aarch64-apple-darwin\",\"rustc\":\"rustc 1.99.1 (58cf8f9c3 2026-10-13)\\nbinary: rustc\\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\\ncommit-date: 2026-10-13\\nhost: aarch64-apple-darwin\\nrelease: 1.99.1\\nLLVM version: 23.1.1\\n\"},\"lens-cargo-other 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)\":{\"version_req\":\"=0.1.0\",\"bins\":[\"lens-other\"],\"features\":[],\"all_features\":false,\"no_default_features\":false,\"profile\":\"release\",\"target\":\"aarch64-apple-darwin\",\"rustc\":\"rustc 1.99.1 (58cf8f9c3 2026-10-13)\\nbinary: rustc\\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\\ncommit-date: 2026-10-13\\nhost: aarch64-apple-darwin\\nrelease: 1.99.1\\nLLVM version: 23.1.1\\n\"}}}"
+RUN key=uninstall.correct_spec argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","uninstall","--offline","--root","<ROOT>/roots/main","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=120 exit=0 timed_out=0 elapsed_ms=13
+CHECK uninstall.correct_spec.green PASS exit=0
+SNAPSHOT key=main.after_correct_spec root=<ROOT>/roots/main top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=4e754bf53431e4b339a903c2b28baac8f0fb0bfbbe5451b96609c7523f775e65 crates2_sha256=26514bf3f5270e665ec7f4c4097a1f602524e30ee81112375b44476e86d287be bins={"lens-other":{"mode":"0o755","sha256":"a287f7f3b374299a2c2786c8caaf8b5652a8b03da5a92c186c8b88abd53fe85e","size":470568,"type":"regular"}}
+MANIFEST key=main.after_correct_spec file=.crates.toml sha256=4e754bf53431e4b339a903c2b28baac8f0fb0bfbbe5451b96609c7523f775e65 bytes=103 text="[v1]\n\"lens-cargo-other 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)\" = [\"lens-other\"]\n"
+MANIFEST key=main.after_correct_spec file=.crates2.json sha256=26514bf3f5270e665ec7f4c4097a1f602524e30ee81112375b44476e86d287be bytes=467 text="{\"installs\":{\"lens-cargo-other 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)\":{\"version_req\":\"=0.1.0\",\"bins\":[\"lens-other\"],\"features\":[],\"all_features\":false,\"no_default_features\":false,\"profile\":\"release\",\"target\":\"aarch64-apple-darwin\",\"rustc\":\"rustc 1.99.1 (58cf8f9c3 2026-10-13)\\nbinary: rustc\\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\\ncommit-date: 2026-10-13\\nhost: aarch64-apple-darwin\\nrelease: 1.99.1\\nLLVM version: 23.1.1\\n\"}}}"
+CHECK uninstall.correct_spec.other_package_remains PASS unrelated crate still tracked
+CHECK uninstall.correct_spec.other_record_unchanged PASS unrelated v1/v2 record bodies are identical after exact uninstall
+CHECK uninstall.correct_spec.other_bin_remains PASS unrelated live bin hash unchanged
+CHECK uninstall.correct_spec.fixture_bin_removed.lens-one PASS bin=lens-one
+CHECK uninstall.correct_spec.fixture_bin_removed.lens-two PASS bin=lens-two
+CHECK uninstall.correct_spec.main_entry_gone PASS v2 keys=["lens-cargo-other 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)"]
+CHECK uninstall.correct_spec.manifests_consistent PASS []
+CHECK uninstall.correct_spec.trackers_consistent PASS v1_entries=1 v2_entries=1 errors=[]
+CHECK uninstall.sibling_untouched PASS sibling tracker and bin hashes unchanged
+CHECK uninstall.version_untouched PASS version-root tracker and bin hashes unchanged
+RUN key=pristine.install argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--config","<ROOT>/cargo-home/config.toml","--root","<ROOT>/roots/pristine","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=127
+CHECK pristine.install.exit PASS exit=0 empty private CARGO_HOME, file registry, network denied
+RUN key=pristine.uninstall argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","uninstall","--offline","--root","<ROOT>/roots/pristine","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=120 exit=0 timed_out=0 elapsed_ms=13
+STDOUT key=pristine.uninstall bytes=0 text=""
+STDERR key=pristine.uninstall bytes=192 text="    Removing <ROOT>/roots/pristine/bin/lens-one\n    Removing <ROOT>/roots/pristine/bin/lens-two\n"
+CHECK pristine.uninstall.green PASS exit=0 separate empty CARGO_HOME
+SNAPSHOT key=pristine.before_uninstall root=<ROOT>/roots/pristine top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=55b8ea007fddd722ed6bd39d13d27859144b9a14d908780ea3f54215eadc8905 crates2_sha256=0adb24f23ec32ae9183db6badf3fd4702cb46495bd9fda0f26364df695090847 bins={"lens-one":{"mode":"0o755","sha256":"5bce5e933557c0cc8d3c41a28e73565bb5e32dcc77a1e74cfde07e2271e6ddb6","size":470552,"type":"regular"},"lens-two":{"mode":"0o755","sha256":"7a6d1f9f1e72af263c4072c8206ebd9295be4a0c29a54bd510500d007872f994","size":470552,"type":"regular"}}
+SNAPSHOT key=pristine.after_uninstall root=<ROOT>/roots/pristine top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=ff3a03ca49b819d13dc9d8016468d99233bf3efc2eb91024bb48545558c1a1e1 crates2_sha256=5e66b7f85fb7803fa7bdb2fad25c0e0d59c83e567ae8dbf7d1fa6afb55941f04 bins={}
+CHECK pristine.uninstall.entry_gone PASS receipt/root targeting did not need a registry cache
+CHECK pristine.uninstall.no_registry_cache PASS uninstaller CARGO_HOME has no registry cache
+RUN key=uninstall.version_spec argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","uninstall","--offline","--root","<ROOT>/roots/version","lens-cargo-fixture@0.1.1"] cwd=<ROOT>/cwd sandbox=1 timeout_s=120 exit=0 timed_out=0 elapsed_ms=13
+CHECK uninstall.version_spec.green PASS exit=0
+CHECK uninstall.version_spec.entry_gone PASS version root empty of fixture entry/binaries
+NOTE seed_cache main fixture installs used the seeded private CARGO_HOME cache; the pristine case used an empty private CARGO_HOME
+NOTE external_writer.race_boundary not proved by this fixture; pinned Cargo tracker-file locks serialize Cargo instances, but Agent Lens does not hold those locks across preview/confirm; see report
+SUMMARY checks_passed=88 checks_failed=0 unsupported=0 skipped=0
+RESULT PASS label=r2-1
+
+===== RUN 2 (brief successful streams), fresh workdir, exit 0 =====
+STARTED local=2026-12-06T21:20:06+0200 label=r2-2 workdir=<WORKDIR>
+HOST python=3.15.2 platform=darwin
+CHECK containment.profile.written PASS sha256=fa8229d9a0d2ddb7dede7f6c2393a8ba860e193e34f59a12a473ebec19c2e59d
+PROFILE key=seatbelt path=<ROOT>/seatbelt.sb sha256=fa8229d9a0d2ddb7dede7f6c2393a8ba860e193e34f59a12a473ebec19c2e59d
+PROFILE-RULE (version 1)
+PROFILE-RULE (allow default)
+PROFILE-RULE (deny network*)
+PROFILE-RULE (deny file-write*)
+PROFILE-RULE (allow file-write* (subpath "<ROOT>") (literal "/dev/null"))
+PROFILE-RULE (deny file-read* (subpath "<HOME>/.cargo") (subpath "<HOME>/.rustup") (subpath "<CHECKOUT>"))
+PROFILE-RULE (allow file-read* (subpath "<TOOLCHAIN>"))
+CHECK setup.toolchain.cargo.file PASS path=<TOOLCHAIN>/bin/cargo mode=755 sha256=6d576d8058f8ca643e8fce55b64ee3c614ba64c9da2e536bae843e6a2e1f3951
+CHECK setup.toolchain.rustc.file PASS path=<TOOLCHAIN>/bin/rustc mode=755 sha256=1ba7bb8e273bd64125f4048d2ecce530e0a6470e565ab1b3aecf0b82b532f7b1
+CHECK setup.toolchain.git.file PASS path=/usr/bin/git mode=755 sha256=ed6f5284033aa2aae6a58427c25ba3ab119947b40365627b24e5d51a4b70a1cd
+CHECK setup.toolchain.sandbox-exec.file PASS path=/usr/bin/sandbox-exec mode=755 sha256=10cf4a46a575e4747d2419cf343800db0d11ae6e6e9b8415998d3d8f336b2a92
+RUN key=identity.cargo.version argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","--version"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=13
+RUN key=identity.rustc.version argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/rustc","--version"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=24
+RUN key=identity.cargo.verbose argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","-vV"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=12
+RUN key=identity.rustc.verbose argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/rustc","-vV"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=23
+RUN key=identity.git.version argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","/usr/bin/git","--version"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=12
+CHECK setup.toolchain.cargo.pinned PASS observed='cargo 1.99.1 (5f94df478 2026-08-27)' expected='cargo 1.99.1 (5f94df478 2026-08-27)'
+CHECK setup.toolchain.rustc.pinned PASS observed='rustc 1.99.1 (58cf8f9c3 2026-10-13)' expected='rustc 1.99.1 (58cf8f9c3 2026-10-13)'
+CHECK setup.toolchain.cargo.exit PASS
+CHECK setup.toolchain.rustc.exit PASS
+CHECK setup.toolchain.git.exit PASS
+RUN key=containment.write.inside argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","/bin/sh","-c","printf ok > \"$1\"","m15","<ROOT>/containment/inside.txt"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=9
+CHECK containment.write.inside.allowed PASS path=<ROOT>/containment/inside.txt
+RUN key=containment.write.outside argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","/bin/sh","-c","printf escape > \"$1\"","m15","<WORKDIR>/.escape-canary"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=1 timed_out=0 elapsed_ms=8
+STDOUT key=containment.write.outside bytes=0 text=""
+STDERR key=containment.write.outside bytes=92 text="m15: <WORKDIR>/.escape-canary: Operation not permitted\n"
+CHECK containment.write.outside.denied PASS exit=1 timed_out=0 canary_exists=0
+RUN key=containment.network.loopback.control argv=["/usr/bin/curl","-sS","--max-time","3","--noproxy","*","http://127.0.0.1:49718/"] cwd=<ROOT>/cwd sandbox=0 timeout_s=60 exit=0 timed_out=0 elapsed_ms=6
+CHECK containment.network.loopback.control PASS outside listener control exit=0 timed_out=0
+RUN key=containment.network.loopback argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","/usr/bin/curl","-sS","--max-time","3","--noproxy","*","http://127.0.0.1:49718/"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=7 timed_out=0 elapsed_ms=10
+STDOUT key=containment.network.loopback bytes=0 text=""
+STDERR key=containment.network.loopback bytes=91 text="curl: (7) Failed to connect to 127.0.0.1 port 49718 after 0 ms: Couldn't connect to server\n"
+CHECK containment.network.loopback.denied PASS control_exit=0 sandboxed_exit=7
+NOTE containment.observed_vs_policy policy is deny network*, deny writes outside <ROOT>, deny reads of home Cargo/rustup and checkout; observed probes are the in-root write, outside-canary denial and loopback denial
+RUN key=registry.main.git-init argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","/usr/bin/git","init","-q","<ROOT>/registry/index"] cwd=<ROOT> sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=40
+RUN key=registry.main.git-add argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","/usr/bin/git","-C","<ROOT>/registry/index","add","-A"] cwd=<ROOT> sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=20
+RUN key=registry.main.git-commit argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","/usr/bin/git","-C","<ROOT>/registry/index","-c","user.name=m15-fixture","-c","user.email=m15-fixture@example.invalid","commit","-qm","m15 fixture index"] cwd=<ROOT> sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=21
+RUN key=registry.main.git-head argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","/usr/bin/git","-C","<ROOT>/registry/index","rev-parse","HEAD"] cwd=<ROOT> sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=12
+CHECK registry.main.commit PASS commit=cdf89073d659998e70e80b92b6f9a2da87cb45e3 index_files=le/ns/lens-cargo-fixture,le/ns/lens-cargo-other
+REGISTRY key=main index=<ROOT>/registry/index commit=cdf89073d659998e70e80b92b6f9a2da87cb45e3 files=le/ns/lens-cargo-fixture,le/ns/lens-cargo-other
+RUN key=registry.alt.git-init argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","/usr/bin/git","init","-q","<ROOT>/registry/index-alt"] cwd=<ROOT> sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=14
+RUN key=registry.alt.git-add argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","/usr/bin/git","-C","<ROOT>/registry/index-alt","add","-A"] cwd=<ROOT> sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=13
+RUN key=registry.alt.git-commit argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","/usr/bin/git","-C","<ROOT>/registry/index-alt","-c","user.name=m15-fixture","-c","user.email=m15-fixture@example.invalid","commit","-qm","m15 fixture index"] cwd=<ROOT> sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=19
+RUN key=registry.alt.git-head argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","/usr/bin/git","-C","<ROOT>/registry/index-alt","rev-parse","HEAD"] cwd=<ROOT> sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=12
+CHECK registry.alt.commit PASS commit=cf3f834b19002cef890ce5478c00778baed24c4e index_files=le/ns/lens-cargo-fixture
+REGISTRY key=alt index=<ROOT>/registry/index-alt commit=cf3f834b19002cef890ce5478c00778baed24c4e files=le/ns/lens-cargo-fixture
+FIXTURE crate_a={"bins": ["lens-one", "lens-two"], "name": "lens-cargo-fixture", "sha256": "cd0757efc2ab8660dc50bc6d93c3d927fea4429bc102bdd2b269294a67fd86ed", "size": 381, "version": "0.1.0"} crate_b={"bins": ["lens-one", "lens-two"], "name": "lens-cargo-fixture", "sha256": "9aa43b4853eb907f42262b1e3d6ec1242b1f0340c725f3b448b0a4751601cbe4", "size": 381, "version": "0.1.1"} other={"bins": ["lens-other"], "name": "lens-cargo-other", "sha256": "aa2cc3d3afb9b2deb67705cf6b58ed97d889cc2977ac98cb538ad2c31e2e1f74", "size": 348, "version": "0.1.0"}
+ENV HOME=<ROOT>/home
+ENV CARGO_HOME=<ROOT>/cargo-home
+ENV RUSTUP_HOME=<ROOT>/rustup-home
+ENV TMPDIR=<ROOT>/tmp
+ENV XDG_CONFIG_HOME=<ROOT>/xdg-config
+ENV XDG_CACHE_HOME=<ROOT>/xdg-cache
+ENV CARGO_TARGET_DIR=<ROOT>/target
+ENV PATH=<TOOLCHAIN>/bin:/usr/bin:/bin:/usr/sbin:/sbin
+ENV LANG=C
+ENV LC_ALL=C
+ENV TZ=UTC
+ENV RUSTC=<TOOLCHAIN>/bin/rustc
+ENV CC=/usr/bin/cc
+ENV AR=/usr/bin/ar
+ENV CARGO_TERM_COLOR=never
+ENV CARGO_INCREMENTAL=0
+ENV GIT_CONFIG_GLOBAL=/dev/null
+ENV GIT_CONFIG_SYSTEM=/dev/null
+ENV NO_PROXY=*
+RUN key=install.seed argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--root","<ROOT>/roots/seed","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=160
+CHECK install.seed.exit PASS exit=0
+CHECK install.seed.trackers.consistent PASS errors=[] entries=1
+RUN key=install.seed.other argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--root","<ROOT>/roots/seed-other","lens-cargo-other@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=129
+CHECK install.seed.other.exit PASS exit=0
+RUN key=install.seed.version argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--root","<ROOT>/roots/seed-version","lens-cargo-fixture@0.1.1"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=124
+CHECK install.seed.version.exit PASS exit=0
+RUN key=install.main argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--root","<ROOT>/roots/main","--offline","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=36
+CHECK install.main.exit PASS exit=0
+CHECK install.main.entry.exact PASS lens-cargo-fixture 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)
+CHECK install.main.recorded_source.crates_io PASS recorded_source=registry+https://github.com/rust-lang/crates.io-index
+CHECK install.main.recorded_source.local_replacement PASS recorded_source=registry+https://github.com/rust-lang/crates.io-index
+CHECK install.main.bins PASS bins=["lens-one", "lens-two"]
+CHECK install.main.replacement_config PASS config source.local points at <ROOT>/registry/index
+RUN key=install.main.other argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--root","<ROOT>/roots/main","--offline","lens-cargo-other@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=43
+CHECK install.main.other.exit PASS exit=0
+CHECK install.main.other.entry.exact PASS
+CHECK install.main.both_packages PASS entries=2
+RUN key=install.sibling argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--root","<ROOT>/roots/sibling","--offline","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=38
+CHECK install.sibling.exit PASS exit=0
+RUN key=install.version argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--root","<ROOT>/roots/version","--offline","lens-cargo-fixture@0.1.1"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=37
+CHECK install.version.exit PASS exit=0
+CHECK install.version.entry.exact PASS
+RUN key=roots.explicit argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--config","<ROOT>/cargo-home/config-explicit.toml","--root","<ROOT>/roots/explicit","--offline","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=36
+CHECK roots.explicit.exit PASS exit=0
+CHECK roots.explicit.wins PASS recorded source root=lens-cargo-fixture 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)
+CHECK roots.explicit.env_root_untouched PASS CARGO_INSTALL_ROOT was set but --root was explicit
+CHECK roots.explicit.config_root_untouched PASS config [install].root was set but --root was explicit
+RUN key=roots.env argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--config","<ROOT>/cargo-home/config-env.toml","--offline","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=37
+CHECK roots.env.exit PASS exit=0
+CHECK roots.env.wins PASS CARGO_INSTALL_ROOT selected
+CHECK roots.env.config_root_untouched PASS config [install].root lost to CARGO_INSTALL_ROOT
+RUN key=roots.config argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--config","<ROOT>/cargo-home/config-config.toml","--offline","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=37
+CHECK roots.config.exit PASS exit=0
+CHECK roots.config.selected PASS config [install].root selected
+RUN key=roots.cargo_home argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=125
+CHECK roots.cargo_home.exit PASS exit=0
+CHECK roots.cargo_home.default_root PASS default root under $CARGO_HOME
+RUN key=roots.home_cargo argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=142
+CHECK roots.home_cargo.exit PASS exit=0
+CHECK roots.home_cargo.default_root PASS default root under $HOME/.cargo
+RUN key=recipes.default argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--root","<ROOT>/roots/recipe-default","--offline","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=117
+RUN key=recipes.bins argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--root","<ROOT>/roots/recipe-bins","--offline","--bins","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=36
+CHECK recipes.exit PASS default=0 bins=0
+CHECK recipes.records_identical PASS v2_equal=1 v1_equal=1 files_equal=1
+RUN key=source.local argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--config","<ROOT>/cargo-home/config-registries.toml","--registry","localfile","--root","<ROOT>/roots/source-local","--offline","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=119
+CHECK source.local.exit PASS exit=0
+CHECK source.local.recorded_source PASS registry+<LOCAL_REGISTRY>/registry/index
+RUN key=source.alt argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--config","<ROOT>/cargo-home/config-registries.toml","--registry","localalt","--root","<ROOT>/roots/source-alt","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=135
+CHECK source.alt.exit PASS exit=0
+CHECK source.alt.recorded_source_distinct PASS registry+<LOCAL_REGISTRY>/registry/index-alt
+RUN key=coexist.version.first argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--root","<ROOT>/roots/coexist-version","--offline","--bin","lens-one","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=47
+CHECK coexist.version.first.exit PASS exit=0
+RUN key=coexist.version.second argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--root","<ROOT>/roots/coexist-version","--offline","--bin","lens-two","lens-cargo-fixture@0.1.1"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=41
+CHECK coexist.version.second.exit PASS exit=0
+CHECK coexist.version.both_entries PASS v2_entries=2 v1_entries=2
+CHECK coexist.version.separate_bins PASS bins=["lens-one", "lens-two"]
+CHECK coexist.version.distinct_ids PASS 0.1.0 and 0.1.1 records both present
+RUN key=coexist.source.first argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--config","<ROOT>/cargo-home/config-registries.toml","--registry","localfile","--root","<ROOT>/roots/coexist-source","--bin","lens-one","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=46
+CHECK coexist.source.first.exit PASS exit=0
+RUN key=coexist.source.second argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--config","<ROOT>/cargo-home/config-registries.toml","--registry","localalt","--root","<ROOT>/roots/coexist-source","--bin","lens-two","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=45
+CHECK coexist.source.second.exit PASS exit=0
+CHECK coexist.source.both_entries PASS v2_entries=2 v1_entries=2
+CHECK coexist.source.separate_bins PASS bins=["lens-one", "lens-two"]
+CHECK coexist.source.distinct_sources PASS localfile and localalt records both present
+RUN key=ambiguity.version.name_only argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","uninstall","--offline","--root","<ROOT>/roots/ambiguity-version-copy","lens-cargo-fixture"] cwd=<ROOT>/cwd sandbox=1 timeout_s=120 exit=101 timed_out=0 elapsed_ms=13
+STDOUT key=ambiguity.version.name_only bytes=0 text=""
+STDERR key=ambiguity.version.name_only bytes=176 text="error: specification `lens-cargo-fixture` is ambiguous\nhelp: re-run this command with one of the following specifications\n  lens-cargo-fixture@0.1.0\n  lens-cargo-fixture@0.1.1\n"
+CHECK ambiguity.version.name_only.refused PASS exit=101 timed_out=0 stderr_has_ambiguous=1
+CHECK ambiguity.version.name_only.no_change PASS both tracker bodies and live bin hashes unchanged
+CHECK ambiguity.version.exact_spec_unique PASS name@version is unique for each of the two version records; not treated as ambiguous
+RUN key=ambiguity.source.name_only argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","uninstall","--offline","--root","<ROOT>/roots/ambiguity-source-copy","lens-cargo-fixture"] cwd=<ROOT>/cwd sandbox=1 timeout_s=120 exit=101 timed_out=0 elapsed_ms=13
+STDOUT key=ambiguity.source.name_only bytes=0 text=""
+STDERR key=ambiguity.source.name_only bytes=352 text="error: specification `lens-cargo-fixture` is ambiguous\nhelp: re-run this command with one of the following specifications\n  registry+<LOCAL_REGISTRY>/registry/index#lens-cargo-fixture@0.1.0\n  registry+<LOCAL_REGISTRY>/registry/index-alt#lens-cargo-fixture@0.1.0\n"
+CHECK ambiguity.source.name_only.refused PASS exit=101 timed_out=0 stderr_has_ambiguous=1
+CHECK ambiguity.source.name_only.no_change PASS both tracker bodies and live bin hashes unchanged
+RUN key=ambiguity.source.name_version argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","uninstall","--offline","--root","<ROOT>/roots/ambiguity-source-copy","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=120 exit=101 timed_out=0 elapsed_ms=12
+STDOUT key=ambiguity.source.name_version bytes=0 text=""
+STDERR key=ambiguity.source.name_version bytes=358 text="error: specification `lens-cargo-fixture@0.1.0` is ambiguous\nhelp: re-run this command with one of the following specifications\n  registry+<LOCAL_REGISTRY>/registry/index#lens-cargo-fixture@0.1.0\n  registry+<LOCAL_REGISTRY>/registry/index-alt#lens-cargo-fixture@0.1.0\n"
+CHECK ambiguity.source.name_version.refused PASS exit=101 timed_out=0 stderr_has_ambiguous=1
+CHECK ambiguity.source.name_version.no_change PASS both tracker bodies and live bin hashes unchanged
+RUN key=name_only.install argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--root","<ROOT>/roots/name-only","--offline","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=36
+RUN key=name_only.uninstall argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","uninstall","--offline","--root","<ROOT>/roots/name-only","lens-cargo-fixture"] cwd=<ROOT>/cwd sandbox=1 timeout_s=120 exit=0 timed_out=0 elapsed_ms=13
+CHECK name_only.uninstall.accepted PASS exit=0 (unambiguous one-name case)
+RUN key=uninstall.wrong_spec argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","uninstall","--offline","--root","<ROOT>/roots/main","lens-cargo-fixture@0.1.1"] cwd=<ROOT>/cwd sandbox=1 timeout_s=120 exit=101 timed_out=0 elapsed_ms=12
+STDOUT key=uninstall.wrong_spec bytes=0 text=""
+STDERR key=uninstall.wrong_spec bytes=165 text="error: package ID specification `lens-cargo-fixture@0.1.1` did not match any packages\nhelp: there are similar package ID specifications:\n\n  lens-cargo-fixture@0.1.0\n"
+CHECK uninstall.wrong_spec.red PASS exit=101 timed_out=0 expected_no_match_error=1
+CHECK uninstall.wrong_spec.no_change PASS main manifest/bin hashes unchanged
+RUN key=uninstall.correct_spec argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","uninstall","--offline","--root","<ROOT>/roots/main","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=120 exit=0 timed_out=0 elapsed_ms=13
+CHECK uninstall.correct_spec.green PASS exit=0
+CHECK uninstall.correct_spec.other_package_remains PASS unrelated crate still tracked
+CHECK uninstall.correct_spec.other_record_unchanged PASS unrelated v1/v2 record bodies are identical after exact uninstall
+CHECK uninstall.correct_spec.other_bin_remains PASS unrelated live bin hash unchanged
+CHECK uninstall.correct_spec.fixture_bin_removed.lens-one PASS bin=lens-one
+CHECK uninstall.correct_spec.fixture_bin_removed.lens-two PASS bin=lens-two
+CHECK uninstall.correct_spec.main_entry_gone PASS v2 keys=["lens-cargo-other 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)"]
+CHECK uninstall.correct_spec.manifests_consistent PASS []
+CHECK uninstall.correct_spec.trackers_consistent PASS v1_entries=1 v2_entries=1 errors=[]
+CHECK uninstall.sibling_untouched PASS sibling tracker and bin hashes unchanged
+CHECK uninstall.version_untouched PASS version-root tracker and bin hashes unchanged
+RUN key=pristine.install argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","install","--config","<ROOT>/cargo-home/config.toml","--root","<ROOT>/roots/pristine","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=126
+CHECK pristine.install.exit PASS exit=0 empty private CARGO_HOME, file registry, network denied
+RUN key=pristine.uninstall argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","uninstall","--offline","--root","<ROOT>/roots/pristine","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=120 exit=0 timed_out=0 elapsed_ms=14
+CHECK pristine.uninstall.green PASS exit=0 separate empty CARGO_HOME
+CHECK pristine.uninstall.entry_gone PASS receipt/root targeting did not need a registry cache
+CHECK pristine.uninstall.no_registry_cache PASS uninstaller CARGO_HOME has no registry cache
+RUN key=uninstall.version_spec argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","uninstall","--offline","--root","<ROOT>/roots/version","lens-cargo-fixture@0.1.1"] cwd=<ROOT>/cwd sandbox=1 timeout_s=120 exit=0 timed_out=0 elapsed_ms=13
+CHECK uninstall.version_spec.green PASS exit=0
+CHECK uninstall.version_spec.entry_gone PASS version root empty of fixture entry/binaries
+NOTE seed_cache main fixture installs used the seeded private CARGO_HOME cache; the pristine case used an empty private CARGO_HOME
+NOTE external_writer.race_boundary not proved by this fixture; pinned Cargo tracker-file locks serialize Cargo instances, but Agent Lens does not hold those locks across preview/confirm; see report
+SUMMARY checks_passed=88 checks_failed=0 unsupported=0 skipped=0
+RESULT PASS label=r2-2
+
+===== NEGATIVE SAFETY-GATE TESTS (fresh guard workdirs; no fixture install) =====
+$ python3 cargo-feasibility.py --toolchain <TOOLCHAIN> --checkout <CHECKOUT> --workdir ../runs/r2-guards/preexisting --label guard-preexisting
+exit=1; pre-existing directory with sentinel refused; sentinel unchanged
+exit=1; pre-existing empty directory refused with the same message
+$ python3 cargo-feasibility.py --toolchain <TOOLCHAIN> --checkout <CHECKOUT> --workdir ../runs/r2-guards/symlink-workdir --label guard-symlink
+exit=1; symlink --workdir refused
+$ python3 cargo-feasibility.py --toolchain <TOOLCHAIN> --checkout <CHECKOUT> --workdir <fresh> --label "bad label"   # also "bad;label", "bad$label", 65-byte label
+exit=1 for each; no workdir created
+$ python3 cargo-feasibility.py --toolchain ../runs/r2-guards/toolchain-symlink --checkout <CHECKOUT> --workdir <fresh> --label guard-toolchain
+exit=1; symlink --toolchain refused; no workdir created
+M15-A cargo feasibility fixture
+refusing a pre-existing --workdir (including an empty dir or symlink); choose a fresh path
+exit=1
+M15-A cargo feasibility fixture
+refusing a pre-existing --workdir (including an empty dir or symlink); choose a fresh path
+exit=1
+M15-A cargo feasibility fixture
+--label must be 1-64 simple ASCII characters: letters, digits, dot, underscore or hyphen, starting alphanumeric
+M15-A cargo feasibility fixture
+--label must be 1-64 simple ASCII characters: letters, digits, dot, underscore or hyphen, starting alphanumeric
+M15-A cargo feasibility fixture
+--label must be 1-64 simple ASCII characters: letters, digits, dot, underscore or hyphen, starting alphanumeric
+M15-A cargo feasibility fixture
+--label must be 1-64 simple ASCII characters: letters, digits, dot, underscore or hyphen, starting alphanumeric
+sentinel_before=b5f7e7d285029324d9b3acae19cc05099271454ac98bfc059a92b0581625cd51  ../runs/r2-guards/preexisting/sentinel.txt
+sentinel_after=b5f7e7d285029324d9b3acae19cc05099271454ac98bfc059a92b0581625cd51  ../runs/r2-guards/preexisting/sentinel.txt
+sentinel_unchanged=yes
+M15-A cargo feasibility fixture
+refusing a missing, non-directory or symlink --toolchain
+exit=1 workdir_created=no
+
+===== SHELL-METACHAR WORKDIR TEST =====
+$ python3 cargo-feasibility.py --toolchain <TOOLCHAIN> --checkout <CHECKOUT> --workdir '../runs/r2-shell-$(touch${IFS}PWNED)' --label shell-meta --brief
+SUMMARY checks_passed=88 checks_failed=0 unsupported=0 skipped=0
+RESULT PASS label=shell-meta
+guard_result=RESULT PASS, 88 checks; no PWNED file was created in the fixture cwd or outside; the literal path was used
+
+===== BOUNDED NOTE =====
+The transcript is a keyed excerpt, not a raw process dump. Full scratch trees under ../runs/ are retained locally for coordinator inspection; they are not research data to commit.

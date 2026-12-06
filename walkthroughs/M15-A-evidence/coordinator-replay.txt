@@ -1,0 +1,163 @@
+Independent coordinator replay of the final archived fixture driver, 2026-12-06.
+Clean shell: env -i PATH=/usr/bin:/bin <python3> cargo-feasibility.py --toolchain <TOOLCHAIN> --checkout <CHECKOUT> --workdir <FRESH_PRIVATE_PARENT> --label accepted-N --brief
+macOS 27.2.1 arm64; Cargo/rustc 1.99.1; registry fixtures only.
+driver sha256: c5a9adb5074e0d5b1fb57c94f8637908057ea27d0b178726219aff79ec66d1b5
+
+== Replay 1 ==
+raw local log sha256: 665d49b967b02844ed279b46c1b556408777185845f07fe0088a70f233dd5d1e
+RUN key=containment.write.inside argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","/bin/sh","-c","printf ok > \"$1\"","m15","<ROOT>/containment/inside.txt"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=9
+CHECK containment.write.inside.allowed PASS path=<ROOT>/containment/inside.txt
+RUN key=containment.write.outside argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","/bin/sh","-c","printf escape > \"$1\"","m15","<WORKDIR>/.escape-canary"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=1 timed_out=0 elapsed_ms=8
+STDERR key=containment.write.outside bytes=93 text="m15: <WORKDIR>/.escape-canary: Operation not permitted\n"
+CHECK containment.write.outside.denied PASS exit=1 timed_out=0 canary_exists=0
+RUN key=containment.network.loopback.control argv=["/usr/bin/curl","-sS","--max-time","3","--noproxy","*","http://127.0.0.1:51565/"] cwd=<ROOT>/cwd sandbox=0 timeout_s=60 exit=0 timed_out=0 elapsed_ms=7
+CHECK containment.network.loopback.control PASS outside listener control exit=0 timed_out=0
+RUN key=containment.network.loopback argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","/usr/bin/curl","-sS","--max-time","3","--noproxy","*","http://127.0.0.1:51565/"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=7 timed_out=0 elapsed_ms=11
+STDERR key=containment.network.loopback bytes=91 text="curl: (7) Failed to connect to 127.0.0.1 port 51565 after 0 ms: Couldn't connect to server\n"
+CHECK containment.network.loopback.denied PASS control_exit=0 sandboxed_exit=7
+CHECK install.main.recorded_source.crates_io PASS recorded_source=registry+https://github.com/rust-lang/crates.io-index
+CHECK install.main.recorded_source.local_replacement PASS recorded_source=registry+https://github.com/rust-lang/crates.io-index
+SNAPSHOT key=main.before_uninstall root=<ROOT>/roots/main top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=6eae77194747728c3cdfe98dd0e06c72b558291ce95e5bf626129d4ca5cff4ae crates2_sha256=fb8395f5bf58bdb1a95c6c7a67b830522e1311998168be64c13f34c82a1b0b8e bins={"lens-one":{"mode":"0o755","sha256":"5bce5e933557c0cc8d3c41a28e73565bb5e32dcc77a1e74cfde07e2271e6ddb6","size":470552,"type":"regular"},"lens-other":{"mode":"0o755","sha256":"a287f7f3b374299a2c2786c8caaf8b5652a8b03da5a92c186c8b88abd53fe85e","size":470568,"type":"regular"},"lens-two":{"mode":"0o755","sha256":"7a6d1f9f1e72af263c4072c8206ebd9295be4a0c29a54bd510500d007872f994","size":470552,"type":"regular"}}
+SNAPSHOT key=sibling.before_uninstall root=<ROOT>/roots/sibling top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=55b8ea007fddd722ed6bd39d13d27859144b9a14d908780ea3f54215eadc8905 crates2_sha256=0adb24f23ec32ae9183db6badf3fd4702cb46495bd9fda0f26364df695090847 bins={"lens-one":{"mode":"0o755","sha256":"5bce5e933557c0cc8d3c41a28e73565bb5e32dcc77a1e74cfde07e2271e6ddb6","size":470552,"type":"regular"},"lens-two":{"mode":"0o755","sha256":"7a6d1f9f1e72af263c4072c8206ebd9295be4a0c29a54bd510500d007872f994","size":470552,"type":"regular"}}
+CHECK recipes.records_identical PASS v2_equal=1 v1_equal=1 files_equal=1
+CHECK coexist.version.both_entries PASS v2_entries=2 v1_entries=2
+CHECK coexist.version.separate_bins PASS bins=["lens-one", "lens-two"]
+CHECK coexist.source.both_entries PASS v2_entries=2 v1_entries=2
+CHECK coexist.source.separate_bins PASS bins=["lens-one", "lens-two"]
+CHECK ambiguity.version.name_only.refused PASS exit=101 timed_out=0 stderr_has_ambiguous=1
+CHECK ambiguity.version.name_only.no_change PASS both tracker bodies and live bin hashes unchanged
+RUN key=ambiguity.version.exact_spec_v1 argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","uninstall","--offline","--root","<ROOT>/roots/ambiguity-version-exact-v1","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=120 exit=0 timed_out=0 elapsed_ms=14
+SNAPSHOT key=ambiguity.version.exact_spec_v1.before root=<ROOT>/roots/ambiguity-version-exact-v1 top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=95decdf98a81da8c4ca10a8feb5bf4f45eb3105dc74833db50a6fa6b6ff41fff crates2_sha256=fcc1890a1ccc30fc0cc0b7ca8eb7df10c47ec9f49408ef3729f3dd0bc11379cb bins={"lens-one":{"mode":"0o755","sha256":"5bce5e933557c0cc8d3c41a28e73565bb5e32dcc77a1e74cfde07e2271e6ddb6","size":470552,"type":"regular"},"lens-two":{"mode":"0o755","sha256":"e684225bac16626f4950a034cc7de43d8d296f582d702f94286f01c833e0db4c","size":470552,"type":"regular"}}
+SNAPSHOT key=ambiguity.version.exact_spec_v1.after root=<ROOT>/roots/ambiguity-version-exact-v1 top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=0320b23263a6447450e44845ee8e7359a5b1d0d57bfe5dace9a41977a41d057b crates2_sha256=013db93f3803e2e798410b1231d25b9cde3d4eff4312a8c481313d9767e956b6 bins={"lens-two":{"mode":"0o755","sha256":"e684225bac16626f4950a034cc7de43d8d296f582d702f94286f01c833e0db4c","size":470552,"type":"regular"}}
+CHECK ambiguity.version.exact_spec_v1.green PASS exit=0 exact lens-cargo-fixture@0.1.0 with both rows present
+CHECK ambiguity.version.exact_spec_v1.target_rows_removed PASS removed v1/v2 records for lens-cargo-fixture 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)
+CHECK ambiguity.version.exact_spec_v1.kept_rows_unchanged PASS other row bodies unchanged for lens-cargo-fixture 0.1.1 (registry+https://github.com/rust-lang/crates.io-index)
+CHECK ambiguity.version.exact_spec_v1.target_bin_removed PASS bin=lens-one
+CHECK ambiguity.version.exact_spec_v1.kept_bin_unchanged PASS other live bin hash unchanged for lens-two
+CHECK ambiguity.version.exact_spec_v1.package_id_sets_exact PASS remaining ids=["lens-cargo-fixture 0.1.1 (registry+https://github.com/rust-lang/crates.io-index)"]
+CHECK ambiguity.version.exact_spec_v1.bin_sets_exact PASS bins=["lens-two"]
+CHECK ambiguity.version.exact_spec_v1.trackers_consistent PASS []
+RUN key=ambiguity.version.exact_spec_v2 argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","uninstall","--offline","--root","<ROOT>/roots/ambiguity-version-exact-v2","lens-cargo-fixture@0.1.1"] cwd=<ROOT>/cwd sandbox=1 timeout_s=120 exit=0 timed_out=0 elapsed_ms=15
+SNAPSHOT key=ambiguity.version.exact_spec_v2.before root=<ROOT>/roots/ambiguity-version-exact-v2 top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=95decdf98a81da8c4ca10a8feb5bf4f45eb3105dc74833db50a6fa6b6ff41fff crates2_sha256=fcc1890a1ccc30fc0cc0b7ca8eb7df10c47ec9f49408ef3729f3dd0bc11379cb bins={"lens-one":{"mode":"0o755","sha256":"5bce5e933557c0cc8d3c41a28e73565bb5e32dcc77a1e74cfde07e2271e6ddb6","size":470552,"type":"regular"},"lens-two":{"mode":"0o755","sha256":"e684225bac16626f4950a034cc7de43d8d296f582d702f94286f01c833e0db4c","size":470552,"type":"regular"}}
+SNAPSHOT key=ambiguity.version.exact_spec_v2.after root=<ROOT>/roots/ambiguity-version-exact-v2 top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=fda232400ee23376f91005d7647e74a363b3ab79b28354ac9a4c56062cc2deb7 crates2_sha256=62a9c5f62d9de0d2793cf5f94515e0981680a1a412e367e1f00062b6ddef2a5f bins={"lens-one":{"mode":"0o755","sha256":"5bce5e933557c0cc8d3c41a28e73565bb5e32dcc77a1e74cfde07e2271e6ddb6","size":470552,"type":"regular"}}
+CHECK ambiguity.version.exact_spec_v2.green PASS exit=0 exact lens-cargo-fixture@0.1.1 with both rows present
+CHECK ambiguity.version.exact_spec_v2.target_rows_removed PASS removed v1/v2 records for lens-cargo-fixture 0.1.1 (registry+https://github.com/rust-lang/crates.io-index)
+CHECK ambiguity.version.exact_spec_v2.kept_rows_unchanged PASS other row bodies unchanged for lens-cargo-fixture 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)
+CHECK ambiguity.version.exact_spec_v2.target_bin_removed PASS bin=lens-two
+CHECK ambiguity.version.exact_spec_v2.kept_bin_unchanged PASS other live bin hash unchanged for lens-one
+CHECK ambiguity.version.exact_spec_v2.package_id_sets_exact PASS remaining ids=["lens-cargo-fixture 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)"]
+CHECK ambiguity.version.exact_spec_v2.bin_sets_exact PASS bins=["lens-one"]
+CHECK ambiguity.version.exact_spec_v2.trackers_consistent PASS []
+CHECK ambiguity.source.name_only.refused PASS exit=101 timed_out=0 stderr_has_ambiguous=1
+CHECK ambiguity.source.name_only.no_change PASS both tracker bodies and live bin hashes unchanged
+CHECK ambiguity.source.name_version.refused PASS exit=101 timed_out=0 stderr_has_ambiguous=1
+CHECK ambiguity.source.name_version.no_change PASS both tracker bodies and live bin hashes unchanged
+RUN key=uninstall.wrong_spec argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","uninstall","--offline","--root","<ROOT>/roots/main","lens-cargo-fixture@0.1.1"] cwd=<ROOT>/cwd sandbox=1 timeout_s=120 exit=101 timed_out=0 elapsed_ms=14
+STDERR key=uninstall.wrong_spec bytes=165 text="error: package ID specification `lens-cargo-fixture@0.1.1` did not match any packages\nhelp: there are similar package ID specifications:\n\n  lens-cargo-fixture@0.1.0\n"
+CHECK uninstall.wrong_spec.red PASS exit=101 timed_out=0 expected_no_match_error=1
+CHECK uninstall.wrong_spec.no_change PASS main manifest/bin hashes unchanged
+SNAPSHOT key=main.after_wrong_spec root=<ROOT>/roots/main top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=6eae77194747728c3cdfe98dd0e06c72b558291ce95e5bf626129d4ca5cff4ae crates2_sha256=fb8395f5bf58bdb1a95c6c7a67b830522e1311998168be64c13f34c82a1b0b8e bins={"lens-one":{"mode":"0o755","sha256":"5bce5e933557c0cc8d3c41a28e73565bb5e32dcc77a1e74cfde07e2271e6ddb6","size":470552,"type":"regular"},"lens-other":{"mode":"0o755","sha256":"a287f7f3b374299a2c2786c8caaf8b5652a8b03da5a92c186c8b88abd53fe85e","size":470568,"type":"regular"},"lens-two":{"mode":"0o755","sha256":"7a6d1f9f1e72af263c4072c8206ebd9295be4a0c29a54bd510500d007872f994","size":470552,"type":"regular"}}
+RUN key=uninstall.correct_spec argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","uninstall","--offline","--root","<ROOT>/roots/main","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=120 exit=0 timed_out=0 elapsed_ms=14
+CHECK uninstall.correct_spec.green PASS exit=0
+SNAPSHOT key=main.after_correct_spec root=<ROOT>/roots/main top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=4e754bf53431e4b339a903c2b28baac8f0fb0bfbbe5451b96609c7523f775e65 crates2_sha256=26514bf3f5270e665ec7f4c4097a1f602524e30ee81112375b44476e86d287be bins={"lens-other":{"mode":"0o755","sha256":"a287f7f3b374299a2c2786c8caaf8b5652a8b03da5a92c186c8b88abd53fe85e","size":470568,"type":"regular"}}
+CHECK uninstall.correct_spec.other_package_remains PASS unrelated crate still tracked
+CHECK uninstall.correct_spec.other_record_unchanged PASS unrelated v1/v2 record bodies are identical after exact uninstall
+CHECK uninstall.correct_spec.other_bin_remains PASS unrelated live bin hash unchanged
+CHECK uninstall.correct_spec.fixture_bin_removed.lens-one PASS bin=lens-one
+CHECK uninstall.correct_spec.fixture_bin_removed.lens-two PASS bin=lens-two
+CHECK uninstall.correct_spec.main_entry_gone PASS v2 keys=["lens-cargo-other 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)"]
+CHECK uninstall.correct_spec.manifests_consistent PASS []
+CHECK uninstall.correct_spec.trackers_consistent PASS v1_entries=1 v2_entries=1 errors=[]
+CHECK uninstall.sibling_untouched PASS sibling tracker and bin hashes unchanged
+CHECK uninstall.version_untouched PASS version-root tracker and bin hashes unchanged
+SNAPSHOT key=sibling.after_main_uninstall root=<ROOT>/roots/sibling top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=55b8ea007fddd722ed6bd39d13d27859144b9a14d908780ea3f54215eadc8905 crates2_sha256=0adb24f23ec32ae9183db6badf3fd4702cb46495bd9fda0f26364df695090847 bins={"lens-one":{"mode":"0o755","sha256":"5bce5e933557c0cc8d3c41a28e73565bb5e32dcc77a1e74cfde07e2271e6ddb6","size":470552,"type":"regular"},"lens-two":{"mode":"0o755","sha256":"7a6d1f9f1e72af263c4072c8206ebd9295be4a0c29a54bd510500d007872f994","size":470552,"type":"regular"}}
+RUN key=pristine.uninstall argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","uninstall","--offline","--root","<ROOT>/roots/pristine","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=120 exit=0 timed_out=0 elapsed_ms=15
+CHECK pristine.uninstall.green PASS exit=0 separate empty CARGO_HOME
+SNAPSHOT key=pristine.before_uninstall root=<ROOT>/roots/pristine top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=55b8ea007fddd722ed6bd39d13d27859144b9a14d908780ea3f54215eadc8905 crates2_sha256=0adb24f23ec32ae9183db6badf3fd4702cb46495bd9fda0f26364df695090847 bins={"lens-one":{"mode":"0o755","sha256":"5bce5e933557c0cc8d3c41a28e73565bb5e32dcc77a1e74cfde07e2271e6ddb6","size":470552,"type":"regular"},"lens-two":{"mode":"0o755","sha256":"7a6d1f9f1e72af263c4072c8206ebd9295be4a0c29a54bd510500d007872f994","size":470552,"type":"regular"}}
+SNAPSHOT key=pristine.after_uninstall root=<ROOT>/roots/pristine top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=ff3a03ca49b819d13dc9d8016468d99233bf3efc2eb91024bb48545558c1a1e1 crates2_sha256=5e66b7f85fb7803fa7bdb2fad25c0e0d59c83e567ae8dbf7d1fa6afb55941f04 bins={}
+CHECK pristine.uninstall.entry_gone PASS receipt/root targeting did not need a registry cache
+CHECK pristine.uninstall.no_registry_cache PASS uninstaller CARGO_HOME has no registry cache
+SUMMARY checks_passed=103 checks_failed=0 unsupported=0 skipped=0
+RESULT PASS label=accepted-1
+
+== Replay 2 ==
+raw local log sha256: 9e350a881883550ba54c58f988625e1df3286f35041e8fccf60737d01ac9a1df
+RUN key=containment.write.inside argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","/bin/sh","-c","printf ok > \"$1\"","m15","<ROOT>/containment/inside.txt"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=0 timed_out=0 elapsed_ms=9
+CHECK containment.write.inside.allowed PASS path=<ROOT>/containment/inside.txt
+RUN key=containment.write.outside argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","/bin/sh","-c","printf escape > \"$1\"","m15","<WORKDIR>/.escape-canary"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=1 timed_out=0 elapsed_ms=9
+STDERR key=containment.write.outside bytes=93 text="m15: <WORKDIR>/.escape-canary: Operation not permitted\n"
+CHECK containment.write.outside.denied PASS exit=1 timed_out=0 canary_exists=0
+RUN key=containment.network.loopback.control argv=["/usr/bin/curl","-sS","--max-time","3","--noproxy","*","http://127.0.0.1:51567/"] cwd=<ROOT>/cwd sandbox=0 timeout_s=60 exit=0 timed_out=0 elapsed_ms=6
+CHECK containment.network.loopback.control PASS outside listener control exit=0 timed_out=0
+RUN key=containment.network.loopback argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","/usr/bin/curl","-sS","--max-time","3","--noproxy","*","http://127.0.0.1:51567/"] cwd=<ROOT>/cwd sandbox=1 timeout_s=180 exit=7 timed_out=0 elapsed_ms=10
+STDERR key=containment.network.loopback bytes=91 text="curl: (7) Failed to connect to 127.0.0.1 port 51567 after 0 ms: Couldn't connect to server\n"
+CHECK containment.network.loopback.denied PASS control_exit=0 sandboxed_exit=7
+CHECK install.main.recorded_source.crates_io PASS recorded_source=registry+https://github.com/rust-lang/crates.io-index
+CHECK install.main.recorded_source.local_replacement PASS recorded_source=registry+https://github.com/rust-lang/crates.io-index
+SNAPSHOT key=main.before_uninstall root=<ROOT>/roots/main top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=6eae77194747728c3cdfe98dd0e06c72b558291ce95e5bf626129d4ca5cff4ae crates2_sha256=fb8395f5bf58bdb1a95c6c7a67b830522e1311998168be64c13f34c82a1b0b8e bins={"lens-one":{"mode":"0o755","sha256":"5bce5e933557c0cc8d3c41a28e73565bb5e32dcc77a1e74cfde07e2271e6ddb6","size":470552,"type":"regular"},"lens-other":{"mode":"0o755","sha256":"a287f7f3b374299a2c2786c8caaf8b5652a8b03da5a92c186c8b88abd53fe85e","size":470568,"type":"regular"},"lens-two":{"mode":"0o755","sha256":"7a6d1f9f1e72af263c4072c8206ebd9295be4a0c29a54bd510500d007872f994","size":470552,"type":"regular"}}
+SNAPSHOT key=sibling.before_uninstall root=<ROOT>/roots/sibling top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=55b8ea007fddd722ed6bd39d13d27859144b9a14d908780ea3f54215eadc8905 crates2_sha256=0adb24f23ec32ae9183db6badf3fd4702cb46495bd9fda0f26364df695090847 bins={"lens-one":{"mode":"0o755","sha256":"5bce5e933557c0cc8d3c41a28e73565bb5e32dcc77a1e74cfde07e2271e6ddb6","size":470552,"type":"regular"},"lens-two":{"mode":"0o755","sha256":"7a6d1f9f1e72af263c4072c8206ebd9295be4a0c29a54bd510500d007872f994","size":470552,"type":"regular"}}
+CHECK recipes.records_identical PASS v2_equal=1 v1_equal=1 files_equal=1
+CHECK coexist.version.both_entries PASS v2_entries=2 v1_entries=2
+CHECK coexist.version.separate_bins PASS bins=["lens-one", "lens-two"]
+CHECK coexist.source.both_entries PASS v2_entries=2 v1_entries=2
+CHECK coexist.source.separate_bins PASS bins=["lens-one", "lens-two"]
+CHECK ambiguity.version.name_only.refused PASS exit=101 timed_out=0 stderr_has_ambiguous=1
+CHECK ambiguity.version.name_only.no_change PASS both tracker bodies and live bin hashes unchanged
+RUN key=ambiguity.version.exact_spec_v1 argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","uninstall","--offline","--root","<ROOT>/roots/ambiguity-version-exact-v1","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=120 exit=0 timed_out=0 elapsed_ms=14
+SNAPSHOT key=ambiguity.version.exact_spec_v1.before root=<ROOT>/roots/ambiguity-version-exact-v1 top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=95decdf98a81da8c4ca10a8feb5bf4f45eb3105dc74833db50a6fa6b6ff41fff crates2_sha256=fcc1890a1ccc30fc0cc0b7ca8eb7df10c47ec9f49408ef3729f3dd0bc11379cb bins={"lens-one":{"mode":"0o755","sha256":"5bce5e933557c0cc8d3c41a28e73565bb5e32dcc77a1e74cfde07e2271e6ddb6","size":470552,"type":"regular"},"lens-two":{"mode":"0o755","sha256":"e684225bac16626f4950a034cc7de43d8d296f582d702f94286f01c833e0db4c","size":470552,"type":"regular"}}
+SNAPSHOT key=ambiguity.version.exact_spec_v1.after root=<ROOT>/roots/ambiguity-version-exact-v1 top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=0320b23263a6447450e44845ee8e7359a5b1d0d57bfe5dace9a41977a41d057b crates2_sha256=013db93f3803e2e798410b1231d25b9cde3d4eff4312a8c481313d9767e956b6 bins={"lens-two":{"mode":"0o755","sha256":"e684225bac16626f4950a034cc7de43d8d296f582d702f94286f01c833e0db4c","size":470552,"type":"regular"}}
+CHECK ambiguity.version.exact_spec_v1.green PASS exit=0 exact lens-cargo-fixture@0.1.0 with both rows present
+CHECK ambiguity.version.exact_spec_v1.target_rows_removed PASS removed v1/v2 records for lens-cargo-fixture 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)
+CHECK ambiguity.version.exact_spec_v1.kept_rows_unchanged PASS other row bodies unchanged for lens-cargo-fixture 0.1.1 (registry+https://github.com/rust-lang/crates.io-index)
+CHECK ambiguity.version.exact_spec_v1.target_bin_removed PASS bin=lens-one
+CHECK ambiguity.version.exact_spec_v1.kept_bin_unchanged PASS other live bin hash unchanged for lens-two
+CHECK ambiguity.version.exact_spec_v1.package_id_sets_exact PASS remaining ids=["lens-cargo-fixture 0.1.1 (registry+https://github.com/rust-lang/crates.io-index)"]
+CHECK ambiguity.version.exact_spec_v1.bin_sets_exact PASS bins=["lens-two"]
+CHECK ambiguity.version.exact_spec_v1.trackers_consistent PASS []
+RUN key=ambiguity.version.exact_spec_v2 argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","uninstall","--offline","--root","<ROOT>/roots/ambiguity-version-exact-v2","lens-cargo-fixture@0.1.1"] cwd=<ROOT>/cwd sandbox=1 timeout_s=120 exit=0 timed_out=0 elapsed_ms=14
+SNAPSHOT key=ambiguity.version.exact_spec_v2.before root=<ROOT>/roots/ambiguity-version-exact-v2 top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=95decdf98a81da8c4ca10a8feb5bf4f45eb3105dc74833db50a6fa6b6ff41fff crates2_sha256=fcc1890a1ccc30fc0cc0b7ca8eb7df10c47ec9f49408ef3729f3dd0bc11379cb bins={"lens-one":{"mode":"0o755","sha256":"5bce5e933557c0cc8d3c41a28e73565bb5e32dcc77a1e74cfde07e2271e6ddb6","size":470552,"type":"regular"},"lens-two":{"mode":"0o755","sha256":"e684225bac16626f4950a034cc7de43d8d296f582d702f94286f01c833e0db4c","size":470552,"type":"regular"}}
+SNAPSHOT key=ambiguity.version.exact_spec_v2.after root=<ROOT>/roots/ambiguity-version-exact-v2 top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=fda232400ee23376f91005d7647e74a363b3ab79b28354ac9a4c56062cc2deb7 crates2_sha256=62a9c5f62d9de0d2793cf5f94515e0981680a1a412e367e1f00062b6ddef2a5f bins={"lens-one":{"mode":"0o755","sha256":"5bce5e933557c0cc8d3c41a28e73565bb5e32dcc77a1e74cfde07e2271e6ddb6","size":470552,"type":"regular"}}
+CHECK ambiguity.version.exact_spec_v2.green PASS exit=0 exact lens-cargo-fixture@0.1.1 with both rows present
+CHECK ambiguity.version.exact_spec_v2.target_rows_removed PASS removed v1/v2 records for lens-cargo-fixture 0.1.1 (registry+https://github.com/rust-lang/crates.io-index)
+CHECK ambiguity.version.exact_spec_v2.kept_rows_unchanged PASS other row bodies unchanged for lens-cargo-fixture 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)
+CHECK ambiguity.version.exact_spec_v2.target_bin_removed PASS bin=lens-two
+CHECK ambiguity.version.exact_spec_v2.kept_bin_unchanged PASS other live bin hash unchanged for lens-one
+CHECK ambiguity.version.exact_spec_v2.package_id_sets_exact PASS remaining ids=["lens-cargo-fixture 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)"]
+CHECK ambiguity.version.exact_spec_v2.bin_sets_exact PASS bins=["lens-one"]
+CHECK ambiguity.version.exact_spec_v2.trackers_consistent PASS []
+CHECK ambiguity.source.name_only.refused PASS exit=101 timed_out=0 stderr_has_ambiguous=1
+CHECK ambiguity.source.name_only.no_change PASS both tracker bodies and live bin hashes unchanged
+CHECK ambiguity.source.name_version.refused PASS exit=101 timed_out=0 stderr_has_ambiguous=1
+CHECK ambiguity.source.name_version.no_change PASS both tracker bodies and live bin hashes unchanged
+RUN key=uninstall.wrong_spec argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","uninstall","--offline","--root","<ROOT>/roots/main","lens-cargo-fixture@0.1.1"] cwd=<ROOT>/cwd sandbox=1 timeout_s=120 exit=101 timed_out=0 elapsed_ms=13
+STDERR key=uninstall.wrong_spec bytes=165 text="error: package ID specification `lens-cargo-fixture@0.1.1` did not match any packages\nhelp: there are similar package ID specifications:\n\n  lens-cargo-fixture@0.1.0\n"
+CHECK uninstall.wrong_spec.red PASS exit=101 timed_out=0 expected_no_match_error=1
+CHECK uninstall.wrong_spec.no_change PASS main manifest/bin hashes unchanged
+SNAPSHOT key=main.after_wrong_spec root=<ROOT>/roots/main top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=6eae77194747728c3cdfe98dd0e06c72b558291ce95e5bf626129d4ca5cff4ae crates2_sha256=fb8395f5bf58bdb1a95c6c7a67b830522e1311998168be64c13f34c82a1b0b8e bins={"lens-one":{"mode":"0o755","sha256":"5bce5e933557c0cc8d3c41a28e73565bb5e32dcc77a1e74cfde07e2271e6ddb6","size":470552,"type":"regular"},"lens-other":{"mode":"0o755","sha256":"a287f7f3b374299a2c2786c8caaf8b5652a8b03da5a92c186c8b88abd53fe85e","size":470568,"type":"regular"},"lens-two":{"mode":"0o755","sha256":"7a6d1f9f1e72af263c4072c8206ebd9295be4a0c29a54bd510500d007872f994","size":470552,"type":"regular"}}
+RUN key=uninstall.correct_spec argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","uninstall","--offline","--root","<ROOT>/roots/main","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=120 exit=0 timed_out=0 elapsed_ms=14
+CHECK uninstall.correct_spec.green PASS exit=0
+SNAPSHOT key=main.after_correct_spec root=<ROOT>/roots/main top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=4e754bf53431e4b339a903c2b28baac8f0fb0bfbbe5451b96609c7523f775e65 crates2_sha256=26514bf3f5270e665ec7f4c4097a1f602524e30ee81112375b44476e86d287be bins={"lens-other":{"mode":"0o755","sha256":"a287f7f3b374299a2c2786c8caaf8b5652a8b03da5a92c186c8b88abd53fe85e","size":470568,"type":"regular"}}
+CHECK uninstall.correct_spec.other_package_remains PASS unrelated crate still tracked
+CHECK uninstall.correct_spec.other_record_unchanged PASS unrelated v1/v2 record bodies are identical after exact uninstall
+CHECK uninstall.correct_spec.other_bin_remains PASS unrelated live bin hash unchanged
+CHECK uninstall.correct_spec.fixture_bin_removed.lens-one PASS bin=lens-one
+CHECK uninstall.correct_spec.fixture_bin_removed.lens-two PASS bin=lens-two
+CHECK uninstall.correct_spec.main_entry_gone PASS v2 keys=["lens-cargo-other 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)"]
+CHECK uninstall.correct_spec.manifests_consistent PASS []
+CHECK uninstall.correct_spec.trackers_consistent PASS v1_entries=1 v2_entries=1 errors=[]
+CHECK uninstall.sibling_untouched PASS sibling tracker and bin hashes unchanged
+CHECK uninstall.version_untouched PASS version-root tracker and bin hashes unchanged
+SNAPSHOT key=sibling.after_main_uninstall root=<ROOT>/roots/sibling top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=55b8ea007fddd722ed6bd39d13d27859144b9a14d908780ea3f54215eadc8905 crates2_sha256=0adb24f23ec32ae9183db6badf3fd4702cb46495bd9fda0f26364df695090847 bins={"lens-one":{"mode":"0o755","sha256":"5bce5e933557c0cc8d3c41a28e73565bb5e32dcc77a1e74cfde07e2271e6ddb6","size":470552,"type":"regular"},"lens-two":{"mode":"0o755","sha256":"7a6d1f9f1e72af263c4072c8206ebd9295be4a0c29a54bd510500d007872f994","size":470552,"type":"regular"}}
+RUN key=pristine.uninstall argv=["/usr/bin/sandbox-exec","-f","<ROOT>/seatbelt.sb","<TOOLCHAIN>/bin/cargo","uninstall","--offline","--root","<ROOT>/roots/pristine","lens-cargo-fixture@0.1.0"] cwd=<ROOT>/cwd sandbox=1 timeout_s=120 exit=0 timed_out=0 elapsed_ms=14
+CHECK pristine.uninstall.green PASS exit=0 separate empty CARGO_HOME
+SNAPSHOT key=pristine.before_uninstall root=<ROOT>/roots/pristine top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=55b8ea007fddd722ed6bd39d13d27859144b9a14d908780ea3f54215eadc8905 crates2_sha256=0adb24f23ec32ae9183db6badf3fd4702cb46495bd9fda0f26364df695090847 bins={"lens-one":{"mode":"0o755","sha256":"5bce5e933557c0cc8d3c41a28e73565bb5e32dcc77a1e74cfde07e2271e6ddb6","size":470552,"type":"regular"},"lens-two":{"mode":"0o755","sha256":"7a6d1f9f1e72af263c4072c8206ebd9295be4a0c29a54bd510500d007872f994","size":470552,"type":"regular"}}
+SNAPSHOT key=pristine.after_uninstall root=<ROOT>/roots/pristine top=[".crates.toml", ".crates2.json", "bin"] crates_toml_sha256=ff3a03ca49b819d13dc9d8016468d99233bf3efc2eb91024bb48545558c1a1e1 crates2_sha256=5e66b7f85fb7803fa7bdb2fad25c0e0d59c83e567ae8dbf7d1fa6afb55941f04 bins={}
+CHECK pristine.uninstall.entry_gone PASS receipt/root targeting did not need a registry cache
+CHECK pristine.uninstall.no_registry_cache PASS uninstaller CARGO_HOME has no registry cache
+SUMMARY checks_passed=103 checks_failed=0 unsupported=0 skipped=0
+RESULT PASS label=accepted-2
+
+PASS preexisting, exit 1, no change to sentinel or sibling entries: M15-A cargo feasibility fixture
+refusing a pre-existing --workdir (including an empty dir or symlink); choose a fresh path
+PASS bad label, exit 1, no workdir created: M15-A cargo feasibility fixture
+--label must be 1-64 simple ASCII characters: letters, digits, dot, underscore or hyphen, starting alphanumeric
