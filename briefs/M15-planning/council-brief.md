@@ -1,0 +1,7 @@
+# M15 council brief — Cargo tool support
+
+Base: `08deac4` (M14 delivered). The owner requests planning, independent review and a freeze commit only. The coordinator owns synthesis and git. Council: MiniMax M3.1 Flash/xHigh via mCode and Grok 4.7/high via Grok CLI, in separate Rex panes.
+
+**Round 1, independently:** propose the smallest truthful M15 that satisfies `ROADMAP.md` §M15. Read that section, the M14 delivery/handoff, `docs/capability-matrix.md` and relevant Core/AppSupport seams. Identify Cargo-specific traps and cite evidence or a bounded feasibility test, including what must remain ungranted if it fails. Cover ownership, manager/registry routing, catalogue identity, install-option replay, latest/version policy, build and uninstall effects, revalidation and isolated real acceptance. Identify hard blockers vs implementation gates. Return your recommendations to stdout only, preferably under 900 words. Do not read the other member's work. No subagents, product edits, git writes, installs, network lookup of installed packages, builds or tests.
+
+**Round 2:** review the coordinator's exact candidate plan, not an aspirational design. For any blocker name the affected rule, concrete failure, and minimum fix; otherwise say `NO BLOCKERS`. The coordinator checks the findings against the tree, revises and requests re-review on material changes. Neither reviewer nor freeze may authorize execution, production grants, publication, or merge.

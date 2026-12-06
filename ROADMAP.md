@@ -149,6 +149,8 @@ accepted npm Update and Uninstall.
 
 ### M15 — Cargo tool support
 
+**Planning update (2026-12-06):** the [M15 master plan](briefs/M15-plan.md) is frozen on `milestone/m15-cargo` after [both council reviews](briefs/M15-planning/judgment.md). Implementation has not started. Next: select the implementer and authorize M15-A (feasibility and catalogue identity); no Cargo operation is granted by the plan.
+
 **User result:** supported Cargo-installed tools show package/root/source and offer safe manager-backed actions.
 
 - Verify install-manifest ownership, root, registry/source, executable ownership, and relevant build options before offering Update.
@@ -284,5 +286,4 @@ Pip and pipx support provides read-only diagnostics and guidance. The CLI expose
 and has no mutation verb (D-022). The observed standalone `hermes` wrapper remains informational
 because it lacks a uv receipt. PyPI queries require affirmative public-index evidence. Any release
 remains a separate owner decision. The next product milestone is M15 — Cargo tool support
-(section 4). It needs its own owner go-ahead, a master plan, and an implementer selection before
-dispatch. This delivery does not authorize M15.
+(section 4). Its master plan is now frozen (see section 4); it still needs an implementer selection and owner go-ahead before M15-A dispatch. M14 delivery did not authorize M15 implementation.
