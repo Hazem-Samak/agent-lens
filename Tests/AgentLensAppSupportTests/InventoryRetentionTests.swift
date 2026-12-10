@@ -367,3 +367,282 @@ private func makeRetentionRunner(_ fixture: AppBrewFixture) -> RecordingManagerR
     #expect(scanner.invocationCount == 3)
     #expect(cancelledModel.phase == .ready)
 }
+
+private func makeNeutralRetentionRunner(_ fixture: AppBrewFixture) -> RecordingManagerRunner {
+    RecordingManagerRunner { _, arguments in
+        if arguments == ["--prefix"] {
+            return .success(Data("\(fixture.prefix.path)\n".utf8))
+        }
+        if arguments == ["--cellar"] {
+            return .success(Data("\(fixture.cellar)\n".utf8))
+        }
+        if arguments.first == "info" {
+            return .success(Data("""
+            {"formulae":[{"name":"codex","full_name":"codex","versions":{"stable":"0.162.1"},"revision":0,"installed":[{"version":"0.162.1"}],"pinned":false,"deprecated":false,"disabled":false,"deprecation_date":null,"deprecation_reason":null,"disable_reason":null}],"casks":[]}
+            """.utf8))
+        }
+        if arguments == ["list", "--pinned"] { return .success(Data()) }
+        if arguments.first == "list", arguments.contains("--verbose") {
+            let target = fixture.prefix.appendingPathComponent(
+                "Cellar/codex/0.162.1/bin/codex"
+            )
+            return .success(Data("\(target.path)\n".utf8))
+        }
+        return .success(outdatedJSON([]))
+    }
+}
+
+@MainActor
+@Test func scheduledCheckUsesSharedAdmissionAndPublishesVerifiedUpToDateCompletion() async throws {
+    let fixture = try makeAppBrewFixture("retention-scheduled-neutral")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    try fixture.installKeg(formula: "codex", keg: "0.162.1", version: "0.162.1")
+    let scanner = RefreshCountGateScanner()
+    let runner = makeNeutralRetentionRunner(fixture)
+    let (service, _) = makeRetentionService(
+        fixture: fixture,
+        scanner: scanner.makeScanner(),
+        runner: runner
+    )
+    let viewModel = InventoryViewModel(service: service)
+    await viewModel.launch()
+
+    var admissionCount = 0
+    let disposition = await viewModel.checkForUpdatesAutomatically {
+        admissionCount += 1
+        #expect(viewModel.lastUpdateCheckObservation == nil)
+        return true
+    }
+
+    #expect(disposition == .completed)
+    #expect(admissionCount == 1)
+    #expect(runner.invocationCount > 0)
+    #expect(viewModel.snapshot?.updateAvailableCount == 0)
+    guard let status = viewModel.snapshot?.entries.first?.update?.status else {
+        Issue.record("the neutral manager answer should publish a per-tool status")
+        return
+    }
+    if case .upToDate = status {
+        // Verified up-to-date is neutral about action, but remains a completed comparison.
+    } else {
+        Issue.record("expected an up-to-date per-tool result, got \(status)")
+    }
+    #expect(viewModel.lastUpdateCheckObservation?.outcome == .completed)
+    #expect(viewModel.updateCheckStatusText.hasPrefix("Last check:"))
+
+    // The same observable status is updated by an explicit user Check as well.
+    await viewModel.checkForUpdates()
+    #expect(viewModel.lastUpdateCheckObservation?.outcome == .completed)
+    #expect(viewModel.updateCheckStatusText.hasPrefix("Last check:"))
+}
+
+@MainActor
+@Test func scheduledCheckWithPerToolUnknownStillCompletesTheOverallCheck() async throws {
+    let fixture = try makeAppBrewFixture("retention-scheduled-unknown")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    try fixture.installKeg(formula: "codex", keg: "0.162.1", version: "0.162.1")
+    let scanner = RefreshCountGateScanner()
+    let runner = RecordingManagerRunner { _, _ in .failure(.spawnFailure) }
+    let (service, _) = makeRetentionService(
+        fixture: fixture,
+        scanner: scanner.makeScanner(),
+        runner: runner
+    )
+    let model = InventoryViewModel(service: service)
+    await model.launch()
+
+    let disposition = await model.checkForUpdatesAutomatically { true }
+
+    #expect(disposition == .completed)
+    guard let status = model.snapshot?.entries.first?.update?.status else {
+        Issue.record("the manager failure should produce a per-tool unknown status")
+        return
+    }
+    if case .unknown = status {
+        // The check completed; its tool result remains explicitly unknown.
+    } else {
+        Issue.record("expected an unknown per-tool result, got \(status)")
+    }
+    #expect(model.lastUpdateCheckObservation?.outcome == .completed)
+}
+
+@MainActor
+@Test func localOnlyRescanKeepsTheLastCheckStatusWithoutClaimingACheckIsActive() async throws {
+    let fixture = try makeAppBrewFixture("retention-rescan-check-status")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    try fixture.installKeg(formula: "codex", keg: "0.162.1", version: "0.162.1")
+    let scanner = RefreshCountGateScanner(gatedInvocation: 3)
+    let runner = makeNeutralRetentionRunner(fixture)
+    let (service, _) = makeRetentionService(
+        fixture: fixture,
+        scanner: scanner.makeScanner(),
+        runner: runner
+    )
+    let viewModel = InventoryViewModel(service: service)
+    await viewModel.launch()
+    await viewModel.checkForUpdates()
+    let previousCheck = try #require(viewModel.lastUpdateCheckObservation)
+    #expect(viewModel.updateCheckStatusText.hasPrefix("Last check:"))
+
+    let rescan = Task { await viewModel.rescan() }
+    defer { scanner.releaseGate() }
+    try await scanner.waitForInvocation(3)
+
+    #expect(viewModel.phase == .checkingUpdates)
+    #expect(!viewModel.isUpdateCheckInProgress)
+    #expect(viewModel.lastUpdateCheckObservation == previousCheck)
+    #expect(viewModel.updateCheckStatusText.hasPrefix("Last check:"))
+    scanner.releaseGate()
+    await rescan.value
+}
+
+@MainActor
+@Test func scheduledCheckDefersBeforeTouchingAReviewedPreview() async throws {
+    let fixture = try makeAppBrewFixture("retention-scheduled-preview")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    try fixture.installKeg(formula: "codex", keg: "0.162.1", version: "0.162.1")
+    let scanner = RefreshCountGateScanner()
+    let runner = makeRetentionRunner(fixture)
+    let (service, _) = makeRetentionService(
+        fixture: fixture,
+        scanner: scanner.makeScanner(),
+        runner: runner
+    )
+    let viewModel = InventoryViewModel(service: service)
+    await viewModel.launch()
+    await viewModel.checkForUpdates()
+    #expect(viewModel.updateAvailableCount == 1)
+    await viewModel.prepareSelectedUpdate()
+    let token = try #require(viewModel.updatePresentationToken)
+    let preview = try #require(viewModel.updatePreview)
+    let managerCalls = runner.invocationCount
+    var admissionCount = 0
+
+    let disposition = await viewModel.checkForUpdatesAutomatically {
+        admissionCount += 1
+        return true
+    }
+
+    #expect(disposition == .deferred)
+    #expect(admissionCount == 0)
+    #expect(runner.invocationCount == managerCalls)
+    #expect(viewModel.updatePresentationToken == token)
+    #expect(viewModel.updatePreview == preview)
+    #expect(viewModel.lastUpdateCheckObservation?.outcome == .completed)
+    await viewModel.cancelUpdate(presenting: token)
+}
+
+@MainActor
+@Test func scheduledCheckDefersWithoutManagerWorkWhileManualCheckOwnsThePipeline() async throws {
+    let fixture = try makeAppBrewFixture("retention-scheduled-busy")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let keg = "0.162.1_1"
+    try fixture.installKeg(formula: "codex", keg: keg, version: "0.162.1")
+    let runner = ControlledManagerRunner(
+        script: healthyManagerHandler(
+            cellar: fixture.cellar,
+            formula: "codex",
+            stable: "0.163.0",
+            revision: 1,
+            keg: keg
+        )
+    )
+    let scanner = RefreshCountGateScanner()
+    let (service, _) = makeRetentionService(
+        fixture: fixture,
+        scanner: scanner.makeScanner(),
+        runner: runner
+    )
+    let model = InventoryViewModel(service: service)
+    await model.launch()
+    runner.armGate()
+    let manualCheck = Task { await model.checkForUpdates() }
+    try await runner.waitForGatedCall()
+    let callsWhileManualCheckIsGated = runner.invocations
+    var admissionCount = 0
+
+    let disposition = await model.checkForUpdatesAutomatically {
+        admissionCount += 1
+        return true
+    }
+
+    #expect(disposition == .deferred)
+    #expect(admissionCount == 0)
+    #expect(runner.invocations == callsWhileManualCheckIsGated)
+    #expect(model.isUpdateCheckInProgress)
+    await runner.releaseGate()
+    await manualCheck.value
+    #expect(model.lastUpdateCheckObservation?.outcome == .completed)
+}
+
+@MainActor
+@Test func scheduledCheckFailureIsRecordedButCancellationDoesNotReplaceLastCompletion() async throws {
+    let failedFixture = try makeAppBrewFixture("retention-scheduled-failure")
+    defer { try? FileManager.default.removeItem(at: failedFixture.root) }
+    let scriptedRegistry = ScriptedRegistryLoader(payloads: [retentionBrewRegistry])
+    let failureRunner = RecordingManagerRunner(handler: forbiddenManagerHandler())
+    let (failureService, _) = makeRetentionService(
+        fixture: failedFixture,
+        scanner: PathDiagnosticsScanner.scan,
+        runner: failureRunner,
+        registry: { try scriptedRegistry.load() }
+    )
+    let failedModel = InventoryViewModel(service: failureService)
+    await failedModel.launch()
+    let failed = await failedModel.checkForUpdatesAutomatically { true }
+    #expect(failed == .failed)
+    #expect(failureRunner.invocationCount == 0)
+    #expect(failedModel.lastUpdateCheckObservation?.outcome == .failed)
+    #expect(failedModel.updateCheckStatusText.hasPrefix("Last check failed:"))
+
+    let cancelledFixture = try makeAppBrewFixture("retention-scheduled-cancel")
+    defer { try? FileManager.default.removeItem(at: cancelledFixture.root) }
+    let keg = "0.162.1_1"
+    try cancelledFixture.installKeg(formula: "codex", keg: keg, version: "0.162.1")
+    let runner = ControlledManagerRunner(
+        script: healthyManagerHandler(
+            cellar: cancelledFixture.cellar,
+            formula: "codex",
+            stable: "0.162.1",
+            revision: 1,
+            keg: keg
+        )
+    )
+    let scanner = RefreshCountGateScanner()
+    let (service, _) = makeRetentionService(
+        fixture: cancelledFixture,
+        scanner: scanner.makeScanner(),
+        runner: runner
+    )
+    let model = InventoryViewModel(service: service)
+    await model.launch()
+    runner.armGate()
+    let scheduledCheck = Task {
+        await model.checkForUpdatesAutomatically { true }
+    }
+    try await runner.waitForGatedCall()
+    let factsBeforeCancel = try #require(model.snapshot)
+    #expect(model.isUpdateCheckInProgress)
+
+    // A manual Check coalesces while the scheduled check owns the same pipeline; it does not
+    // cancel or duplicate the scheduled manager query.
+    await model.checkForUpdates()
+    #expect(runner.invocations == 1)
+    #expect(model.isUpdateCheckInProgress)
+
+    scheduledCheck.cancel()
+    try await awaitMainActorHeartbeat(MainActorHeartbeat())
+    #expect(model.isBusy)
+    await runner.releaseGate()
+    let cancelledDisposition = await scheduledCheck.value
+
+    #expect(cancelledDisposition == .cancelled)
+    #expect(!model.isUpdateCheckInProgress)
+    #expect(model.snapshot?.entries.first?.diagnostic == factsBeforeCancel.entries.first?.diagnostic)
+    #expect(model.lastUpdateCheckObservation == nil)
+
+    // The user's next explicit Check still runs and supplies the shared last-check status.
+    await model.checkForUpdates()
+    #expect(runner.invocations > 1)
+    #expect(model.lastUpdateCheckObservation?.outcome == .completed)
+}

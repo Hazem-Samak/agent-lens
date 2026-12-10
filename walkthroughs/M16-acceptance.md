@@ -24,8 +24,18 @@ Three separately launched, instrumented debug bundles on this MacBook Air (Mac16
 
 ## M16-C — Menu bar and activation
 
+Accepted at `7e5647be9a5e8ef15485f8fbe88e2dd7bde403a9`. The subsequent full Swift run passed 875 Core and 204 AppSupport tests.
+
 The original candidate using a SwiftUI status scene froze after opening its window and before capturing the fixture shell. A targeted process sample showed repeated SwiftUI main-menu graph transactions at roughly one CPU core. A disposable comparison removed only the status scene and restored Accessibility, one shell capture, and the transition from two saved installations to one live installation. The accepted design uses AppKit's status item alongside the existing SwiftUI window.
 
 The orchestrator built the candidate independently and reran all 204 AppSupport tests. The five new retention cases cover monotonic age and retry cooldown, stale and coalesced refresh, no automatic manager query, prepared-operation and ownership-verification admission, and failure/cancellation behavior. A real machine sleep was unnecessary for these tests. The production subscription uses the workspace wake notification.
 
 In the disposable production bundle, the native Settings toggle started off. After enabling it and closing the window, the same process reopened one window without another shell capture or version query. After turning it off and closing again, the fixture process exited. A separate instrumented copy verified that enabling the preference inserted a visible AppKit status item whose menu showed unchecked updates, zero observed conflicts, and Open and Quit commands. The reopen and quit evidence used the operating system reopen and app command paths.
+
+In a follow-up launch timing probe on the accepted C code, two saved-cache runs published counts at 319.6 ms and 318.6 ms after Swift entry, then drew the saved summary at 349.6 ms and 333.7 ms. The Overview had already drawn at 301.5 ms and 272.9 ms. Two launches with an absent cache drew the Overview at 315.1 ms and 300.1 ms. These instrumented debug samples identify both window startup and the publication of cached facts as contributors to the time before the saved summary became visible.
+
+## M16-D — Periodic checks
+
+The independent AppSupport run passed 215 tests. The new tests cover the default-off and daily boundaries, a late wake with no replay, automatic dispatch when a fake sleeper reaches its deadline, one-minute deferral during busy work, rapid opt-out and opt-in during cancellation, and a quit that joins the scheduler's work. They also exercise the real model's admission gate with a prepared operation and a running manual check. The model cases distinguish a verified current version, a per-tool unknown result, an overall failed check, and cancellation. Check history is held in the running model.
+
+In the disposable app, Accessibility showed the automatic setting off and no completed check in a fresh session. Enabling it caused no additional shell capture or version query before the deadline. An explicit Check action recorded a last-check time and added one version query. The app quit with the scheduled wait enabled. On relaunch the opt-in remained enabled and the last-check display reset to “Never checked for updates.”

@@ -35,6 +35,24 @@ public enum OperationKind: String, Equatable, Sendable {
     case uvTool
 }
 
+/// A process-local observation of the most recently finished user or scheduled Check/Refresh.
+/// Per-tool outcomes still live on the published snapshot; this value is only its finish time and
+/// whether the overall action reached a terminal failure.
+public enum InventoryUpdateCheckOutcome: Equatable, Sendable {
+    case completed
+    case failed
+}
+
+public struct InventoryUpdateCheckObservation: Equatable, Sendable {
+    public let finishedAt: Date
+    public let outcome: InventoryUpdateCheckOutcome
+
+    public init(finishedAt: Date, outcome: InventoryUpdateCheckOutcome) {
+        self.finishedAt = finishedAt
+        self.outcome = outcome
+    }
+}
+
 /// The opaque identity of one presented Update/Uninstall sheet. The window captures the token it
 /// built the sheet from, so a Confirm, Cancel or dismissal that arrives after the presentation was
 /// superseded can never act on its replacement — even one with the same registry ID and manager.
@@ -427,6 +445,7 @@ public final class InventoryViewModel {
     private enum PipelineOwner: Equatable {
         case window
         case automaticRefresh
+        case periodicUpdateCheck
     }
 
     /// The state contract's phases. `localReady` is the window's "local facts are on screen, an
@@ -496,6 +515,10 @@ public final class InventoryViewModel {
     /// Verifying, and the action still owns the pipeline until its bounded cleanup returns.
     public private(set) var isCancelling: Bool = false
 
+    /// True only while an actual Check/Refresh with an update probe is active. Local Rescan also
+    /// uses `.checkingUpdates` in the legacy phase model, so status copy must use this precise flag.
+    public private(set) var isUpdateCheckInProgress = false
+
     /// The published local facts, with update outcomes when a probe has been performed. nil before
     /// the first successful local scan.
     public private(set) var snapshot: InventorySnapshot?
@@ -546,6 +569,10 @@ public final class InventoryViewModel {
 
     /// The most recent update-phase failure. Local diagnostics stay usable beside it.
     public private(set) var updateFailure: Failure?
+
+    /// The last completed update check in this running session, whether the user or scheduler
+    /// started it. Per-tool neutral/unknown outcomes remain on `snapshot` and are not collapsed here.
+    public private(set) var lastUpdateCheckObservation: InventoryUpdateCheckObservation?
 
     /// Settings cache clearing is a short, stage-admitted operation. It never starts a scan or
     /// query and never clears published observations.
@@ -671,6 +698,20 @@ public final class InventoryViewModel {
     /// True while an action owns a pipeline; the window disables conflicting controls with it.
     public var isBusy: Bool {
         activePipeline != nil || updatePipeline != nil || uninstallPipeline != nil
+    }
+
+    /// Honest Settings/menu copy for the shared last-check observation. A check cancelled before
+    /// completion leaves the prior observation intact and returns to the prior status.
+    public var updateCheckStatusText: String {
+        if isUpdateCheckInProgress { return "Check in progress" }
+        guard let observation = lastUpdateCheckObservation else { return "Never checked for updates" }
+        let date = observation.finishedAt.formatted(date: .abbreviated, time: .shortened)
+        switch observation.outcome {
+        case .completed:
+            return "Last check: \(date)"
+        case .failed:
+            return "Last check failed: \(date)"
+        }
     }
 
     private var canBeginAutomaticRefresh: Bool {
@@ -827,6 +868,31 @@ public final class InventoryViewModel {
             owner: .automaticRefresh,
             preservePublishedFactsUntilAccepted: true
         )
+    }
+
+    /// The scheduler's read-only Check path. Its admission callback runs only after the shared
+    /// operation/presentation/cache-clear gate passes and before `run` clears any published update
+    /// state. A rejected trigger therefore has no visible or external effect.
+    public func checkForUpdatesAutomatically(
+        onAdmitted: @MainActor () -> Bool
+    ) async -> ScheduledUpdateCheckDisposition {
+        guard !Task.isCancelled else { return .cancelled }
+        guard phase != .idle, canBeginAutomaticRefresh else { return .deferred }
+        guard onAdmitted() else { return .cancelled }
+        await run(
+            isInitialLaunch: false,
+            isRescan: false,
+            updateMode: .checkUpdates,
+            owner: .periodicUpdateCheck,
+            preservePublishedFactsUntilAccepted: false
+        )
+        if Task.isCancelled { return .cancelled }
+        return switch phase {
+        case .ready: .completed
+        case .failed: .failed
+        case .idle, .loadingLocal, .localReady, .checkingUpdates, .verifyingOwnership:
+            .cancelled
+        }
     }
 
     /// A closing window may cancel only work it started. An app-owned activation scan is left to
@@ -1673,6 +1739,7 @@ public final class InventoryViewModel {
         freshnessFailure = nil
         updateFailure = nil
         isCancelling = false
+        if updateMode != nil { isUpdateCheckInProgress = true }
         phase = isInitialLaunch || owner == .automaticRefresh ? .loadingLocal : .checkingUpdates
 
         let service = self.service
@@ -1716,6 +1783,7 @@ public final class InventoryViewModel {
         if generation == self.generation {
             activePipeline = nil
             activePipelineOwner = nil
+            if updateMode != nil { isUpdateCheckInProgress = false }
         }
 
         // A cancelled action settles by cancellation, never by failure: no obsolete snapshot and no
@@ -1806,6 +1874,12 @@ public final class InventoryViewModel {
             guard generation == self.generation, !Task.isCancelled else { return }
             if isRescan && owner == .automaticRefresh { disarmEnvironmentBoundEvidence() }
             self.freshnessFailure = Failure(error: error)
+            if updateMode != nil {
+                self.lastUpdateCheckObservation = InventoryUpdateCheckObservation(
+                    finishedAt: service.clock(),
+                    outcome: .failed
+                )
+            }
             self.phase = .failed
             return
         }
@@ -1827,6 +1901,10 @@ public final class InventoryViewModel {
         // A neutral probe outcome is not a failure: M6 reports per-tool typed reasons, and those
         // reasons are exactly what the window must keep showing.
         self.publish(probed, updateFailure: nil)
+        self.lastUpdateCheckObservation = InventoryUpdateCheckObservation(
+            finishedAt: service.clock(),
+            outcome: .completed
+        )
         self.phase = .ready
     }
 

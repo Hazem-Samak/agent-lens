@@ -11,14 +11,18 @@ import Observation
 final class AppRetentionController {
     static let shared = AppRetentionController()
     static let menuBarPreferenceKey = "AgentLens.menuBarItemEnabled"
+    static let periodicChecksPreferenceKey = "AgentLens.periodicChecksEnabled"
     static let mainWindowID = "main"
     private(set) static var registeredProductionController: AppRetentionController?
 
     let service: InventoryService
     let model: InventoryViewModel
+    private let periodicScheduler: PeriodicUpdateScheduler
+    private(set) var periodicChecksEnabled = false
 
     @ObservationIgnored private var automaticRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var lifecycleToken: UUID?
+    @ObservationIgnored private var periodicLifecycleToken: UUID?
     @ObservationIgnored private var activationObserver: NSObjectProtocol?
     @ObservationIgnored private var wakeObserver: NSObjectProtocol?
     @ObservationIgnored private var preferenceObserver: NSObjectProtocol?
@@ -29,20 +33,33 @@ final class AppRetentionController {
 
     private init() {
         let service = MainWindow.makeDefaultService()
-        self.service = service
-        self.model = InventoryViewModel(
+        let model = InventoryViewModel(
             service: service,
             savedInventoryStore: SavedInventoryStore()
+        )
+        self.service = service
+        self.model = model
+        self.periodicScheduler = PeriodicUpdateScheduler(
+            clock: .continuous(),
+            attempt: { [weak model] onAdmitted in
+                guard let model else { return .deferred }
+                return await model.checkForUpdatesAutomatically(onAdmitted: onAdmitted)
+            }
         )
 
         lifecycleToken = AppLifecycleGate.shared.register(
             shouldWait: { [weak self] in self?.automaticRefreshTask != nil },
             cancelAndJoin: { [weak self] in await self?.cancelAutomaticRefreshAndJoin() }
         )
+        periodicLifecycleToken = AppLifecycleGate.shared.register(
+            shouldWait: { [weak self] in self?.periodicScheduler.hasWork ?? false },
+            cancelAndJoin: { [weak self] in await self?.periodicScheduler.stopAndJoin() }
+        )
         installLifecycleObservers()
         installPreferenceObserver()
         synchronizeStatusItemWithPreference()
         observeModelStatusChanges()
+        Task { @MainActor [weak self] in await self?.synchronizePeriodicPreference() }
     }
 
     func installOpenMainWindowAction(_ action: @escaping @MainActor () -> Void) {
@@ -60,15 +77,18 @@ final class AppRetentionController {
     /// A label for the inserted status item and its menu. A cached-only launch always states the
     /// saved observation date and never suggests that updates have been checked.
     var statusSummary: String {
+        let inventorySummary: String
         if let snapshot = model.snapshot {
             let freshness = model.freshnessFailure == nil ? "" : " · Scan failed; showing stale results"
-            return "\(updateSummary(for: snapshot)) · \(snapshot.conflictToolCount) conflicts\(freshness)"
-        }
-        if let saved = model.savedInventory {
+            inventorySummary = "\(updateSummary(for: snapshot)) · \(snapshot.conflictToolCount) conflicts\(freshness)"
+        } else if let saved = model.savedInventory {
             let date = saved.observedAt.formatted(date: .abbreviated, time: .shortened)
-            return "Updates not checked · Saved \(saved.conflictToolCount) conflicts · \(date)"
+            inventorySummary = "Updates not checked · Saved \(saved.conflictToolCount) conflicts · \(date)"
+        } else {
+            inventorySummary = "Updates unknown · conflicts unknown"
         }
-        return "Updates unknown · conflicts unknown"
+        guard periodicChecksEnabled else { return inventorySummary }
+        return "\(inventorySummary) · \(model.updateCheckStatusText)"
     }
 
     var compactStatusLabel: String {
@@ -119,7 +139,7 @@ final class AppRetentionController {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.requestAutomaticRefresh() }
+            Task { @MainActor [weak self] in self?.workspaceDidWake() }
         }
     }
 
@@ -129,7 +149,11 @@ final class AppRetentionController {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.synchronizeStatusItemWithPreference() }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.synchronizeStatusItemWithPreference()
+                await self.synchronizePeriodicPreference()
+            }
         }
     }
 
@@ -139,6 +163,9 @@ final class AppRetentionController {
             _ = model.savedInventory
             _ = model.freshnessFailure
             _ = model.phase
+            _ = model.isUpdateCheckInProgress
+            _ = model.lastUpdateCheckObservation
+            _ = periodicChecksEnabled
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -209,6 +236,18 @@ final class AppRetentionController {
         // The initial loading state owns startup. Once launch has settled, a real activation can
         // request maintenance immediately if the last capture-backed scan is stale.
         requestAutomaticRefresh()
+        periodicScheduler.checkIfDue()
+    }
+
+    private func workspaceDidWake() {
+        requestAutomaticRefresh()
+        periodicScheduler.checkIfDue()
+    }
+
+    private func synchronizePeriodicPreference() async {
+        let enabled = UserDefaults.standard.bool(forKey: Self.periodicChecksPreferenceKey)
+        periodicChecksEnabled = enabled
+        await periodicScheduler.setEnabled(enabled && !AppLifecycleGate.shared.isTerminating)
     }
 
     private func requestAutomaticRefresh() {
