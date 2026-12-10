@@ -10,6 +10,7 @@ import AgentLensAppSupport
 import AgentLensCore
 
 public struct SettingsView: View {
+    @AppStorage(AppRetentionController.menuBarPreferenceKey) private var menuBarItemEnabled = false
     let model: InventoryViewModel
 
     public init(model: InventoryViewModel) {
@@ -28,6 +29,10 @@ public struct SettingsView: View {
                 Divider()
 
                 cachedMetadataSection
+
+                Divider()
+
+                menuBarSection
 
                 Divider()
 
@@ -124,6 +129,21 @@ public struct SettingsView: View {
         }
     }
 
+    // MARK: Menu bar
+
+    private var menuBarSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Menu Bar")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            Toggle("Show Agent Lens in the Menu Bar", isOn: $menuBarItemEnabled)
+            Text("The menu bar item keeps Agent Lens available after the window closes. The app remains available from the Dock.")
+                .font(.caption)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     // MARK: Environment
     private var environmentSection: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -148,7 +168,6 @@ public struct SettingsView: View {
             Text("What Agent Lens Does Not Do")
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
-            Text("Agent Lens does not add a menu-bar item.")
             Text("Agent Lens does not schedule update checks.")
             Text("Agent Lens does not install a command-line tool for you.")
         }
