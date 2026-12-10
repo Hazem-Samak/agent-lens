@@ -148,7 +148,6 @@ public struct SettingsView: View {
             Text("What Agent Lens Does Not Do")
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
-            Text("Agent Lens does not keep a saved inventory between launches.")
             Text("Agent Lens does not add a menu-bar item.")
             Text("Agent Lens does not schedule update checks.")
             Text("Agent Lens does not install a command-line tool for you.")

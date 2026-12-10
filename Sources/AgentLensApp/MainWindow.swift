@@ -42,8 +42,14 @@ public struct MainWindow: View {
         nonmutating set { _focusedDestination.wrappedValue = newValue }
     }
 
-    public init(service: InventoryService = Self.makeDefaultService()) {
-        self._model = State(initialValue: InventoryViewModel(service: service))
+    public init(
+        service: InventoryService = Self.makeDefaultService(),
+        savedInventoryStore: SavedInventoryStore? = nil
+    ) {
+        self._model = State(initialValue: InventoryViewModel(
+            service: service,
+            savedInventoryStore: savedInventoryStore
+        ))
         self._selectedDestination = State(initialValue: .overview)
         self._activeActionTask = State(initialValue: nil)
         self._lifecycleToken = State(initialValue: nil)

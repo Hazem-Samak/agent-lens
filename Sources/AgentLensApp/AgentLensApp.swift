@@ -307,7 +307,10 @@ struct AgentLensApp: App {
 
     var body: some Scene {
         Window("Agent Lens", id: "main") {
-            MainWindow()
+            MainWindow(
+                service: MainWindow.makeDefaultService(),
+                savedInventoryStore: SavedInventoryStore()
+            )
         }
         .defaultSize(width: 960, height: 600)
         .commands {
