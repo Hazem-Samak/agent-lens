@@ -106,6 +106,7 @@ private final class BlockingSavedInventoryWriter: @unchecked Sendable {
     private let lock = NSLock()
     private var entered = false
     private var hasBlocked = false
+    private var hasReleased = false
     private let releaseSemaphore = DispatchSemaphore(value: 0)
 
     func write(_ data: Data, to url: URL) -> Bool {
@@ -138,7 +139,146 @@ private final class BlockingSavedInventoryWriter: @unchecked Sendable {
         return entered
     }
 
-    func release() { releaseSemaphore.signal() }
+    func release() {
+        lock.lock()
+        let shouldSignal = !hasReleased
+        hasReleased = true
+        lock.unlock()
+        if shouldSignal { releaseSemaphore.signal() }
+    }
+}
+
+private final class SavedReadReferenceTimeCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var reads = 0
+
+    func referenceTime() -> Date {
+        lock.lock()
+        reads += 1
+        lock.unlock()
+        return savedLaunchReferenceTime
+    }
+
+    var count: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return reads
+    }
+}
+
+@MainActor
+@Test func productionStartupPreparationPublishesBeforeLaunchAndLaunchAdoptsOneRead() async throws {
+    let root = try appSupportScratchRoot("saved-launch-early-adopt")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let bin = root.appendingPathComponent("bin", isDirectory: true)
+    try writeFixtureExecutable(bin.appendingPathComponent("codex"))
+    let rows = [
+        RegistryRow(id: "codex-id", displayName: "Current Codex Name", executableName: "codex"),
+        RegistryRow(id: "missing-id", displayName: "Missing", executableName: "missing"),
+    ]
+    let seedSnapshot = try await savedLaunchService(
+        root: root, registryRows: rows, pathEntries: [bin.path]
+    ).localSnapshot()
+    let seedStore = savedLaunchStore(root)
+    try await seedSavedInventory(in: seedStore, from: seedSnapshot)
+
+    let referenceTime = SavedReadReferenceTimeCounter()
+    let store = SavedInventoryStore(
+        fileURL: root.appendingPathComponent("inventory-display-v1.json"),
+        referenceTime: { referenceTime.referenceTime() }
+    )
+    let scanner = GatedScanner()
+    let service = savedLaunchService(
+        root: root,
+        registryRows: rows,
+        pathEntries: [bin.path],
+        scanner: scanner,
+        clock: fixedClock(savedLaunchFreshObservation)
+    )
+    let viewModel = InventoryViewModel(service: service, savedInventoryStore: store)
+
+    // The production controller invokes this before MainWindow exists. It publishes only the
+    // display DTO while the model stays idle and the live scan has not started.
+    viewModel.prepareSavedInventoryForStartup()
+    try await waitForSavedInventory(in: viewModel, namesResolved: true)
+    #expect(viewModel.phase == .idle)
+    #expect(viewModel.snapshot == nil)
+    #expect(viewModel.savedInventory?.observedAt == savedLaunchOldObservation)
+    #expect(viewModel.savedInventoryDisplayNames == ["Current Codex Name"])
+    #expect(referenceTime.count == 1)
+
+    let launch = Task { await viewModel.launch() }
+    defer { scanner.releaseFirstCall() }
+    try await scanner.waitForFirstCall()
+    #expect(viewModel.phase == .loadingLocal)
+    #expect(viewModel.savedInventory?.observedAt == savedLaunchOldObservation)
+    #expect(viewModel.snapshot == nil)
+
+    // A serial store read acts as a queue barrier. Only that barrier read occurs: initial launch
+    // adopted the pending/completed startup read rather than enqueuing a second disk read.
+    let beforeBarrier = referenceTime.count
+    #expect(beforeBarrier == 1)
+    let barrier = try #require(await store.read())
+    #expect(barrier.observedAt == savedLaunchOldObservation)
+    #expect(referenceTime.count == 2)
+
+    scanner.releaseFirstCall()
+    await launch.value
+    #expect(viewModel.snapshot?.entries.map(\.registryID) == ["codex-id", "missing-id"])
+    #expect(viewModel.savedInventory == nil)
+    _ = try await waitForSavedDocument(in: store, observedAt: savedLaunchFreshObservation)
+}
+
+@MainActor
+@Test func earlySavedReadThatReturnsAfterLiveAcceptanceCannotPublishOverIt() async throws {
+    let root = try appSupportScratchRoot("saved-launch-early-late")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let bin = root.appendingPathComponent("bin", isDirectory: true)
+    try writeFixtureExecutable(bin.appendingPathComponent("codex"))
+    let rows = [RegistryRow(id: "codex-id", displayName: "Codex", executableName: "codex")]
+    let seedSnapshot = try await savedLaunchService(
+        root: root, registryRows: rows, pathEntries: [bin.path]
+    ).localSnapshot()
+    let seedStore = savedLaunchStore(root)
+    try await seedSavedInventory(in: seedStore, from: seedSnapshot)
+
+    let writerGate = BlockingSavedInventoryWriter()
+    defer { writerGate.release() }
+    let gatedStore = SavedInventoryStore(
+        fileURL: root.appendingPathComponent("inventory-display-v1.json"),
+        referenceTime: { savedLaunchReferenceTime },
+        atomicWriter: { data, url in writerGate.write(data, to: url) }
+    )
+    let earlierWrite = Task {
+        await gatedStore.write(
+            snapshot: seedSnapshot,
+            observedAt: savedLaunchOldObservation.addingTimeInterval(10)
+        )
+    }
+    try await writerGate.waitUntilEntered()
+
+    let service = savedLaunchService(
+        root: root,
+        registryRows: rows,
+        pathEntries: [bin.path],
+        clock: fixedClock(savedLaunchFreshObservation)
+    )
+    let viewModel = InventoryViewModel(service: service, savedInventoryStore: gatedStore)
+    viewModel.prepareSavedInventoryForStartup()
+    #expect(viewModel.savedInventory == nil)
+
+    // The cache read is queued behind the blocked write. A fast live launch can still publish;
+    // acceptance retires the read before its old DTO becomes available.
+    await viewModel.launch()
+    #expect(viewModel.snapshot?.entries.map(\.registryID) == ["codex-id"])
+    #expect(viewModel.savedInventory == nil)
+    writerGate.release()
+    #expect(await earlierWrite.value)
+
+    let finalDocument = try await waitForSavedDocument(in: gatedStore, observedAt: savedLaunchFreshObservation)
+    #expect(finalDocument.installedRegistryIDs == ["codex-id"])
+    #expect(viewModel.snapshot?.entries.map(\.registryID) == ["codex-id"])
+    #expect(viewModel.savedInventory == nil)
 }
 
 @MainActor

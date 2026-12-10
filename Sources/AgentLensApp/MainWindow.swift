@@ -626,12 +626,14 @@ public struct MainWindow: View {
         focusedDestination = target
     }
 
-    /// Every badge is a published snapshot fact; a zero shows `0` rather than disappearing.
-    /// Diagnostics and Settings have no count to state, so they have no badge.
+    /// Every badge is a live published snapshot fact. Before the first accepted snapshot (including
+    /// while a saved display is shown), inventory counts stay absent; a successful live zero remains
+    /// an explicit `0`. Diagnostics and Settings have no count to state.
     private func badgeCount(_ destination: NavigationDestination) -> Int? {
-        switch destination {
+        guard let snapshot = model.snapshot else { return nil }
+        return switch destination {
         case .overview:
-            model.snapshot?.conflictToolCount ?? 0
+            snapshot.conflictToolCount
         case .aiAgents:
             installedCount(in: .aiAgent)
         case .aiCodingTools:
@@ -639,7 +641,7 @@ public struct MainWindow: View {
         case .aiHarnesses:
             installedCount(in: .aiHarness)
         case .updates:
-            model.updateAvailableCount
+            snapshot.updateAvailableCount
         case .diagnostics, .settings:
             nil
         }
@@ -803,20 +805,22 @@ public struct MainWindow: View {
     @ToolbarContentBuilder
     private var toolbarItems: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
-            HStack(spacing: 6) {
-                Text("\(model.knownToolCount) known, \(model.installedToolCount) installed")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                if model.updateAvailableCount > 0 {
-                    Text("• \(model.updateAvailableCount) update available")
+            if let snapshot = model.snapshot {
+                HStack(spacing: 6) {
+                    Text("\(snapshot.knownToolCount) known, \(snapshot.installedToolCount) installed")
                         .font(.caption)
                         .foregroundColor(.secondary)
-                }
-                let conflictCount = model.snapshot?.conflictToolCount ?? 0
-                if conflictCount > 0 {
-                    Text(conflictCount == 1 ? "• 1 conflict tool" : "• \(conflictCount) conflict tools")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
+                    if snapshot.updateAvailableCount > 0 {
+                        Text("• \(snapshot.updateAvailableCount) update available")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    let conflictCount = snapshot.conflictToolCount
+                    if conflictCount > 0 {
+                        Text(conflictCount == 1 ? "• 1 conflict tool" : "• \(conflictCount) conflict tools")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
                 }
             }
         }

@@ -36,6 +36,18 @@ In a follow-up launch timing probe on the accepted C code, two saved-cache runs 
 
 ## M16-D — Periodic checks
 
-The independent AppSupport run passed 215 tests. The new tests cover the default-off and daily boundaries, a late wake with no replay, automatic dispatch when a fake sleeper reaches its deadline, one-minute deferral during busy work, rapid opt-out and opt-in during cancellation, and a quit that joins the scheduler's work. They also exercise the real model's admission gate with a prepared operation and a running manual check. The model cases distinguish a verified current version, a per-tool unknown result, an overall failed check, and cancellation. Check history is held in the running model.
+Accepted at `7d5dd3da38a9ab1e3aeca1db3909fa3f05e10d35`. The independent AppSupport run passed 215 tests, and the exact final focused run passed all 16 retention and scheduling cases. The new tests cover the default-off and daily boundaries, a late wake with no replay, automatic dispatch when a fake sleeper reaches its deadline, one-minute deferral during busy work, rapid opt-out and opt-in during cancellation, and a quit that joins the scheduler's work. They also exercise the real model's admission gate with a prepared operation and a running manual check. The model cases distinguish a verified current version, a per-tool unknown result, an overall failed check, and cancellation. Check history is held in the running model.
 
 In the disposable app, Accessibility showed the automatic setting off and no completed check in a fresh session. Enabling it caused no additional shell capture or version query before the deadline. An explicit Check action recorded a last-check time and added one version query. The app quit with the scheduled wait enabled. On relaunch the opt-in remained enabled and the last-check display reset to “Never checked for updates.”
+
+## M16-E — Early cache read and combined acceptance
+
+The production app begins its bounded asynchronous saved-display read during controller initialization. The initial window scan adopts that read. While that scan is pending, the dated saved summary provides counts, and the live toolbar and sidebar counts appear once a snapshot is accepted. The startup read never recreates an entry that can reach ownership or operation actions.
+
+- The clean local build and serial Swift suite passed 1,092 tests, including 875 Core and 217 AppSupport. The Core import guard scanned 51 source files, all 21 guard fixtures passed, and the independently built debug bundle passed all 10 packaging tests.
+- The final eight cached-launch cases passed on the exact committed source and test hashes. The full suite used the same product bytes with an earlier revision of the launch test. The focused rerun covered the strengthened read-count assertion and synthetic gate cleanup.
+- The native acceptance bundle showed Saved Inventory at launch, then 14 known tools and one live fixture installation. Both Settings switches began off. Opting in added no scan or update check before the deadline. With the menu-bar item enabled, closing and reopening kept the same process and shell capture and version-probe counts. Explicit Quit exited while an automatic wait was enabled. Scheduled deadlines, busy deferral, and wake coalescing were exercised with injected time.
+
+The combined debug timing copy published cached counts at 101.1, 137.3, and 104.5 ms from Swift entry. The saved summary drew at 257.8, 316.9, and 289.8 ms. The optimized copy published counts at 120.1, 125.1, and 132.6 ms and drew the summary at 290.9, 303.5, and 305.4 ms. Each saved-summary draw was within 0.5 ms of its Overview draw. Three of the six samples met the 300 ms target. The same MacBook Air and test-only AppKit timing method were used. These timings begin at Swift app entry and exclude loader time.
+
+M16 is technically accepted on the local `codex/m16-retention` branch. M17 is the next product milestone.

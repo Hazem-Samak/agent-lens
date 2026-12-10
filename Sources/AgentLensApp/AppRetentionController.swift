@@ -39,6 +39,7 @@ final class AppRetentionController {
         )
         self.service = service
         self.model = model
+        model.prepareSavedInventoryForStartup()
         self.periodicScheduler = PeriodicUpdateScheduler(
             clock: .continuous(),
             attempt: { [weak model] onAdmitted in

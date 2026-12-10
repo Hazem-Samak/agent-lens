@@ -496,7 +496,10 @@ public final class InventoryViewModel {
     private var activePipeline: Task<Void, Never>?
     @ObservationIgnored private var activePipelineOwner: PipelineOwner?
     private var savedInventoryReadTask: Task<Void, Never>?
-    private var savedInventoryReadGeneration: UInt64 = 0
+    @ObservationIgnored private var savedInventoryReadGeneration: UInt64 = 0
+    @ObservationIgnored private var savedInventoryReadStarted = false
+    @ObservationIgnored private var savedInventoryReadBaseGeneration: UInt64?
+    @ObservationIgnored private var savedInventoryReadLaunchGeneration: UInt64?
 
     /// Update preparation/execution is a second single-slot pipeline. Keeping it separate from the
     /// scan pipeline lets a pending preview exist without a running process while still making
@@ -838,6 +841,14 @@ public final class InventoryViewModel {
     }
 
     // MARK: Actions
+
+    /// Starts only the bounded display-cache read for the production app's shared model. The
+    /// initial window launch adopts this same read; fixture models remain untouched unless their
+    /// caller explicitly opts into startup preparation.
+    public func prepareSavedInventoryForStartup() {
+        guard phase == .idle, snapshot == nil else { return }
+        beginSavedInventoryRead(for: nil)
+    }
 
     /// Launch: the idempotent initial local-only inventory. It may read the separate bounded
     /// display cache, but runs no manager command or update probe. It runs only from the initial
@@ -1732,6 +1743,13 @@ public final class InventoryViewModel {
 
         generation &+= 1
         let generation = generation
+        if isInitialLaunch {
+            beginSavedInventoryRead(for: generation)
+        } else {
+            // A user action that supersedes startup may not be overwritten by a delayed display
+            // read. Live facts still replace the cached summary only when accepted below.
+            cancelSavedInventoryRead()
+        }
         // Every new action clears the previous verified update results and the previous failure
         // report BEFORE the scan: an old badge must never look like this action's result, and an old
         // error must not be presented as current while the new local facts are still loading.
@@ -1756,9 +1774,6 @@ public final class InventoryViewModel {
         }
         activePipeline = pipeline
         activePipelineOwner = owner
-        if isInitialLaunch {
-            beginSavedInventoryRead(for: generation)
-        }
         // The cancellation handler forwards THIS caller's cancellation to the pipeline it opened.
         // It runs synchronously on the cancelling thread and touches no actor state — `Task.cancel()`
         // is thread-safe and the pipeline observes it at its next suspension — so no isolated state
@@ -1811,6 +1826,13 @@ public final class InventoryViewModel {
             case .idle, .localReady, .ready, .failed:
                 break
             }
+            if isInitialLaunch, snapshot == nil, savedInventory == nil {
+                // A later explicit initial launch may retry a read that was cancelled before any
+                // display summary was obtained.
+                savedInventoryReadStarted = false
+                savedInventoryReadBaseGeneration = nil
+                savedInventoryReadLaunchGeneration = nil
+            }
             return
         }
         if owner == .automaticRefresh { automaticRefreshPolicy.finishAttempt() }
@@ -1821,7 +1843,12 @@ public final class InventoryViewModel {
     /// Cancelling an idle view-model does nothing; it never starts a pipeline. A live presentation
     /// is cancelled regardless of which sheet minted it — this is the window's own teardown.
     public func cancel() async {
+        let canRetryStartupRead = activePipeline == nil
+            && phase == .idle
+            && snapshot == nil
+            && savedInventory == nil
         cancelSavedInventoryRead()
+        if canRetryStartupRead { savedInventoryReadStarted = false }
         if updatePipeline != nil {
             await cancelUpdate(presenting: nil)
             return
@@ -1924,9 +1951,15 @@ public final class InventoryViewModel {
 
     /// Starts the saved read beside the live scan. A cache result may publish only while the
     /// original launch is still current and no accepted live snapshot exists.
-    private func beginSavedInventoryRead(for launchGeneration: UInt64) {
+    private func beginSavedInventoryRead(for launchGeneration: UInt64?) {
         guard let store = savedInventoryStore else { return }
-        cancelSavedInventoryRead()
+        if savedInventoryReadStarted {
+            if let launchGeneration { savedInventoryReadLaunchGeneration = launchGeneration }
+            return
+        }
+        savedInventoryReadStarted = true
+        savedInventoryReadBaseGeneration = generation
+        savedInventoryReadLaunchGeneration = launchGeneration
         let readGeneration = savedInventoryReadGeneration
         savedInventoryReadTask = Task { @MainActor [weak self] in
             let cached = await store.read()
@@ -1936,11 +1969,7 @@ public final class InventoryViewModel {
                     self.savedInventoryReadTask = nil
                 }
             }
-            guard !Task.isCancelled,
-                  self.activePipeline?.isCancelled != true,
-                  self.generation == launchGeneration,
-                  self.savedInventoryReadGeneration == readGeneration,
-                  self.snapshot == nil,
+            guard self.isSavedInventoryReadCurrent(readGeneration),
                   let cached
             else {
                 return
@@ -1950,11 +1979,7 @@ public final class InventoryViewModel {
             self.savedInventoryNamesResolved = false
 
             let names = await self.service.displayNames(forRegistryIDs: cached.installedRegistryIDs)
-            guard !Task.isCancelled,
-                  self.activePipeline?.isCancelled != true,
-                  self.generation == launchGeneration,
-                  self.savedInventoryReadGeneration == readGeneration,
-                  self.snapshot == nil,
+            guard self.isSavedInventoryReadCurrent(readGeneration),
                   self.savedInventory == cached
             else {
                 return
@@ -1964,10 +1989,26 @@ public final class InventoryViewModel {
         }
     }
 
+    private func isSavedInventoryReadCurrent(_ readGeneration: UInt64) -> Bool {
+        guard !Task.isCancelled,
+              activePipeline?.isCancelled != true,
+              savedInventoryReadGeneration == readGeneration,
+              snapshot == nil
+        else {
+            return false
+        }
+        if let launchGeneration = savedInventoryReadLaunchGeneration {
+            return generation == launchGeneration
+        }
+        return phase == .idle && generation == savedInventoryReadBaseGeneration
+    }
+
     private func cancelSavedInventoryRead() {
         savedInventoryReadGeneration &+= 1
         savedInventoryReadTask?.cancel()
         savedInventoryReadTask = nil
+        savedInventoryReadBaseGeneration = nil
+        savedInventoryReadLaunchGeneration = nil
     }
 
     /// Publishes accepted fresh local facts immediately and schedules the cache write separately.
