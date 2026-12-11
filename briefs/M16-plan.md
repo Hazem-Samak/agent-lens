@@ -2,7 +2,7 @@
 
 Base `ba7727257893b798da2bf3fc75d2afc187acc160` on `codex/m16-retention`. M14 is delivered and the [M15 feasibility closeout](../walkthroughs/M15-A-evidence/report.md) satisfies the Cargo dependency. The [roadmap](../ROADMAP.md#m16--cached-launch-menu-bar-and-opt-in-refresh) defines the milestone.
 
-Codex is planner and orchestrator. Luna 6 with maximum reasoning effort is the sole product implementer, dispatched as a desktop subagent. The owner directed a single orchestrator review and no planning council or separate reviewers. The orchestrator reviews and tests the exact candidate, returns defects to Luna, and commits accepted phases locally on the same branch before automatically dispatching the next. Remote delivery and publication are outside this start authorization.
+Codex is planner and orchestrator. Luna 6 with maximum reasoning effort is the sole product implementer, dispatched as a desktop subagent. The owner directed a single orchestrator review and no planning council or separate reviewers. The orchestrator reviews and tests the exact candidate, returns defects to Luna, and commits accepted phases locally on the same branch before automatically dispatching the next. Pull request #7 is open against `main` for this milestone and is not merged. Delivery to `main` and any release remain a separate owner decision.
 
 ## Product and safety decisions
 

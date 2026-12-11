@@ -54,7 +54,7 @@ The app diagnoses first and manages second. It is not a generic package manager,
 | M13 | Complete Homebrew management | Delivered to `main` at `37bf2f4` (PR #4, 2026-11-27) |
 | M14 | Python tool support | Delivered to `main` at `24e3254` (PR #5, 2026-12-03). Hosted CI [run 47121240808](https://github.com/Hazem-Samak/agent-lens/actions/runs/47121240808) passed at that SHA |
 | M15 | Cargo tool support | Closed after feasibility; Cargo support deferred, not delivered |
-| M16 | Cached launch, menu bar, and opt-in refresh | Technically accepted on the local `codex/m16-retention` branch on 2026-12-11. [Acceptance](walkthroughs/M16-acceptance.md) |
+| M16 | Cached launch, menu bar, and opt-in refresh | Technically accepted on `codex/m16-retention` on 2026-12-11; pull request #7 is open against `main` and is not merged. Delivery to `main` and any release remain a separate owner decision. [Acceptance](walkthroughs/M16-acceptance.md) |
 | M17 | Feature-complete unsigned app with retention and companion CLI | Release-engineering entry point |
 | M18 | Clean release candidate | Requires every advertised capability measured |
 | M19 | Signed public distribution and app self-update | Full scoped finish line |
@@ -164,7 +164,7 @@ accepted npm Update and Uninstall.
 
 ### M16 — cached launch, menu bar, and opt-in refresh
 
-**Status:** Technically accepted on `codex/m16-retention`. The branch contains the implementation and [local acceptance evidence](walkthroughs/M16-acceptance.md).
+**Status:** Technically accepted on `codex/m16-retention`. Pull request #7 is open against `main` and is not merged; delivery to `main` and any release remain a separate owner decision. The branch contains the implementation and [acceptance evidence](walkthroughs/M16-acceptance.md).
 
 **User result:** useful dated inventory appears immediately on relaunch, and a lightweight menu-bar item surfaces known updates/conflicts.
 
@@ -289,4 +289,4 @@ Pip and pipx support provides read-only diagnostics and guidance. The CLI expose
 and has no mutation verb (D-022). The observed standalone `hermes` wrapper remains informational
 because it lacks a uv receipt. PyPI queries require affirmative public-index evidence. Any release
 remains a separate owner decision. The owner closed M15 after [feasibility](walkthroughs/M15-A-evidence/report.md)
-with Cargo support deferred. [M16](#m16--cached-launch-menu-bar-and-opt-in-refresh) is technically accepted on the local branch. The next product milestone is [M17](#m17--bundled-cli-and-opt-in-installation), which bundles the CLI and gives users an opt-in way to run it from Terminal.
+with Cargo support deferred. [M16](#m16--cached-launch-menu-bar-and-opt-in-refresh) is technically accepted on `codex/m16-retention`; pull request #7 is open against `main` and is not merged. Delivery to `main` and any release remain a separate owner decision. The next product milestone is [M17](#m17--bundled-cli-and-opt-in-installation), which bundles the CLI and gives users an opt-in way to run it from Terminal.

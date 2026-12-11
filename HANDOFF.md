@@ -1,8 +1,10 @@
 # M12 hand-off — safe stop point (2026-11-13)
 
-> **Current milestone status — 2026-12-11:** M16 is technically accepted on the local
-> branch `codex/m16-retention`. Its [acceptance record](walkthroughs/M16-acceptance.md)
-> covers saved inventory, the menu-bar item, activation refresh, and opt-in periodic checks.
+> **Current milestone status — 2026-12-11:** M16 is technically accepted on
+> `codex/m16-retention`. Pull request #7 is open against `main` and is not merged. Delivery
+> to `main` and any release remain a separate owner decision. Its
+> [acceptance record](walkthroughs/M16-acceptance.md) covers saved inventory, the menu-bar
+> item, activation refresh, and opt-in periodic checks.
 > The next product milestone is M17, the bundled CLI and optional Terminal link.
 >
 > **M15 closeout — 2026-12-06:** The owner closed M15 after
