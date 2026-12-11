@@ -8,8 +8,8 @@
 // VALUES rather than strings where a typed reason exists.
 //
 // Local-first ordering is the whole point of the file: an action publishes the local snapshot
-// BEFORE any optional update probe is allowed to run, and a launch resolves nothing but local
-// facts — no manager command, no cache read, no update coordinator.
+// BEFORE any optional update probe is allowed to run. Launch may read a separate, bounded
+// display-only cache beside the local scan — never a manager command or update coordinator.
 //
 // One active pipeline at a time. A conflicting call coalesces (it neither disturbs the running
 // phase nor its badges) instead of starting a second pipeline, so a user mashing Check/Refresh
@@ -33,6 +33,24 @@ public enum OperationKind: String, Equatable, Sendable {
     case formula
     case cask
     case uvTool
+}
+
+/// A process-local observation of the most recently finished user or scheduled Check/Refresh.
+/// Per-tool outcomes still live on the published snapshot; this value is only its finish time and
+/// whether the overall action reached a terminal failure.
+public enum InventoryUpdateCheckOutcome: Equatable, Sendable {
+    case completed
+    case failed
+}
+
+public struct InventoryUpdateCheckObservation: Equatable, Sendable {
+    public let finishedAt: Date
+    public let outcome: InventoryUpdateCheckOutcome
+
+    public init(finishedAt: Date, outcome: InventoryUpdateCheckOutcome) {
+        self.finishedAt = finishedAt
+        self.outcome = outcome
+    }
 }
 
 /// The opaque identity of one presented Update/Uninstall sheet. The window captures the token it
@@ -424,6 +442,12 @@ public enum UninstallUnavailableSlot: Equatable, Sendable {
 @Observable
 public final class InventoryViewModel {
 
+    private enum PipelineOwner: Equatable {
+        case window
+        case automaticRefresh
+        case periodicUpdateCheck
+    }
+
     /// The state contract's phases. `localReady` is the window's "local facts are on screen, an
     /// optional update phase may follow" state; `ready` is a settled action.
     public enum Phase: Equatable, Sendable {
@@ -457,6 +481,11 @@ public final class InventoryViewModel {
     /// The concrete boundary, injected. Its existing seams (registry, environment, scanner,
     /// runner, clock, cache URL) are what tests replace, so no protocol is invented for it.
     private let service: InventoryService
+    /// Optional by design: callers that inject a fixture service remain isolated from the user's
+    /// cache. The production app entry point supplies the app-owned display store explicitly.
+    private let savedInventoryStore: SavedInventoryStore?
+    @ObservationIgnored private let monotonicClock: InventoryMonotonicClock
+    @ObservationIgnored private var automaticRefreshPolicy = AutomaticLocalRefreshPolicy()
 
     /// Monotonic action identity. A completion or error is published only while its generation is
     /// still the current one, so an obsolete action can never clear or overwrite newer state.
@@ -465,6 +494,12 @@ public final class InventoryViewModel {
     /// The running pipeline, if any. Read and written on the main actor only, so a conflicting
     /// action observes the slot synchronously.
     private var activePipeline: Task<Void, Never>?
+    @ObservationIgnored private var activePipelineOwner: PipelineOwner?
+    private var savedInventoryReadTask: Task<Void, Never>?
+    @ObservationIgnored private var savedInventoryReadGeneration: UInt64 = 0
+    @ObservationIgnored private var savedInventoryReadStarted = false
+    @ObservationIgnored private var savedInventoryReadBaseGeneration: UInt64?
+    @ObservationIgnored private var savedInventoryReadLaunchGeneration: UInt64?
 
     /// Update preparation/execution is a second single-slot pipeline. Keeping it separate from the
     /// scan pipeline lets a pending preview exist without a running process while still making
@@ -483,9 +518,22 @@ public final class InventoryViewModel {
     /// Verifying, and the action still owns the pipeline until its bounded cleanup returns.
     public private(set) var isCancelling: Bool = false
 
+    /// True only while an actual Check/Refresh with an update probe is active. Local Rescan also
+    /// uses `.checkingUpdates` in the legacy phase model, so status copy must use this precise flag.
+    public private(set) var isUpdateCheckInProgress = false
+
     /// The published local facts, with update outcomes when a probe has been performed. nil before
     /// the first successful local scan.
     public private(set) var snapshot: InventorySnapshot?
+
+    /// A display-only saved summary used while fresh live inventory is unavailable. It never
+    /// populates `snapshot`, `entries`, selection, diagnostics, or operation inputs.
+    public private(set) var savedInventory: SavedInventory?
+
+    /// Installed names resolved from this process's current registry, in saved ID order.
+    /// Unresolved IDs are omitted; saved counts remain available independently.
+    public private(set) var savedInventoryDisplayNames: [String] = []
+    public private(set) var savedInventoryNamesResolved = false
 
     /// The case-insensitive search text. Selection is held by registry ID, so typing hides the
     /// selected row without losing it.
@@ -525,6 +573,10 @@ public final class InventoryViewModel {
     /// The most recent update-phase failure. Local diagnostics stay usable beside it.
     public private(set) var updateFailure: Failure?
 
+    /// The last completed update check in this running session, whether the user or scheduler
+    /// started it. Per-tool neutral/unknown outcomes remain on `snapshot` and are not collapsed here.
+    public private(set) var lastUpdateCheckObservation: InventoryUpdateCheckObservation?
+
     /// Settings cache clearing is a short, stage-admitted operation. It never starts a scan or
     /// query and never clears published observations.
     public private(set) var isClearingCachedMetadata: Bool = false
@@ -556,8 +608,14 @@ public final class InventoryViewModel {
     public private(set) var updatePresentationToken: OperationPresentationToken?
     public private(set) var uninstallPresentationToken: OperationPresentationToken?
 
-    public init(service: InventoryService) {
+    public init(
+        service: InventoryService,
+        savedInventoryStore: SavedInventoryStore? = nil,
+        monotonicClock: InventoryMonotonicClock = .continuous()
+    ) {
         self.service = service
+        self.savedInventoryStore = savedInventoryStore
+        self.monotonicClock = monotonicClock
     }
 
     // MARK: Presentation identity
@@ -643,6 +701,33 @@ public final class InventoryViewModel {
     /// True while an action owns a pipeline; the window disables conflicting controls with it.
     public var isBusy: Bool {
         activePipeline != nil || updatePipeline != nil || uninstallPipeline != nil
+    }
+
+    /// Honest Settings/menu copy for the shared last-check observation. A check cancelled before
+    /// completion leaves the prior observation intact and returns to the prior status.
+    public var updateCheckStatusText: String {
+        if isUpdateCheckInProgress { return "Check in progress" }
+        guard let observation = lastUpdateCheckObservation else { return "Never checked for updates" }
+        let date = observation.finishedAt.formatted(date: .abbreviated, time: .shortened)
+        switch observation.outcome {
+        case .completed:
+            return "Last check: \(date)"
+        case .failed:
+            return "Last check failed: \(date)"
+        }
+    }
+
+    private var canBeginAutomaticRefresh: Bool {
+        !isBusy
+            && !isCancelling
+            && !isClearingCachedMetadata
+            && !isTearingDownMutation
+            && !isPreparingUpdate
+            && !isExecutingUpdate
+            && !isPreparingUninstall
+            && !isExecutingUninstall
+            && !isUpdateSheetPresented
+            && !isUninstallSheetPresented
     }
 
     /// True while the confirmation sheet has something to present.
@@ -757,11 +842,19 @@ public final class InventoryViewModel {
 
     // MARK: Actions
 
-    /// Launch: the idempotent initial local-only inventory. No manager command, no cache read, no
-    /// update probe. It runs only from the initial fact-free state (`idle`): a repeat launch — the
-    /// window re-appearing, a second `.task` on the same window — performs no second scan and
-    /// publishes nothing, and a launch while an action is running coalesces. Recovering a stale or
-    /// failed inventory is the explicit `rescan()`.
+    /// Starts only the bounded display-cache read for the production app's shared model. The
+    /// initial window launch adopts this same read; fixture models remain untouched unless their
+    /// caller explicitly opts into startup preparation.
+    public func prepareSavedInventoryForStartup() {
+        guard phase == .idle, snapshot == nil else { return }
+        beginSavedInventoryRead(for: nil)
+    }
+
+    /// Launch: the idempotent initial local-only inventory. It may read the separate bounded
+    /// display cache, but runs no manager command or update probe. It runs only from the initial
+    /// fact-free state (`idle`): a repeat launch — the window re-appearing, a second `.task` on the
+    /// same window — performs no second scan and publishes nothing, and a launch while an action is
+    /// running coalesces. Recovering a stale or failed inventory is the explicit `rescan()`.
     public func launch() async {
         guard phase == .idle else { return }
         await run(isInitialLaunch: true, isRescan: false, updateMode: nil)
@@ -770,6 +863,54 @@ public final class InventoryViewModel {
     /// Rescan: a fresh login-shell capture and a fresh local inventory. Local facts only.
     public func rescan() async {
         await run(isInitialLaunch: false, isRescan: true, updateMode: nil)
+    }
+
+    /// Activation/wake maintenance is deliberately narrower than manual Rescan. It admits only
+    /// from a stale local observation and refuses before invalidating any published evidence or
+    /// pending presentation. The app owns this task, so closing the window cannot cancel it.
+    public func refreshLocalInventoryIfStale() async {
+        guard canBeginAutomaticRefresh else { return }
+        let now = monotonicClock.now()
+        guard automaticRefreshPolicy.beginAttempt(at: now, isBusy: isBusy) else { return }
+        await run(
+            isInitialLaunch: false,
+            isRescan: true,
+            updateMode: nil,
+            owner: .automaticRefresh,
+            preservePublishedFactsUntilAccepted: true
+        )
+    }
+
+    /// The scheduler's read-only Check path. Its admission callback runs only after the shared
+    /// operation/presentation/cache-clear gate passes and before `run` clears any published update
+    /// state. A rejected trigger therefore has no visible or external effect.
+    public func checkForUpdatesAutomatically(
+        onAdmitted: @MainActor () -> Bool
+    ) async -> ScheduledUpdateCheckDisposition {
+        guard !Task.isCancelled else { return .cancelled }
+        guard phase != .idle, canBeginAutomaticRefresh else { return .deferred }
+        guard onAdmitted() else { return .cancelled }
+        await run(
+            isInitialLaunch: false,
+            isRescan: false,
+            updateMode: .checkUpdates,
+            owner: .periodicUpdateCheck,
+            preservePublishedFactsUntilAccepted: false
+        )
+        if Task.isCancelled { return .cancelled }
+        return switch phase {
+        case .ready: .completed
+        case .failed: .failed
+        case .idle, .loadingLocal, .localReady, .checkingUpdates, .verifyingOwnership:
+            .cancelled
+        }
+    }
+
+    /// A closing window may cancel only work it started. An app-owned activation scan is left to
+    /// the app lifecycle registration, including while no main window exists.
+    public func cancelWindowOwnedWork() async {
+        guard activePipelineOwner == .window else { return }
+        await cancel()
     }
 
     /// Check: fresh local facts published first, then the cache-eligible M6 probe.
@@ -843,6 +984,7 @@ public final class InventoryViewModel {
             self.isCancelling = false
         }
         activePipeline = pipeline
+        activePipelineOwner = .window
         await withTaskCancellationHandler {
             await pipeline.value
         } onCancel: {
@@ -850,7 +992,10 @@ public final class InventoryViewModel {
         }
 
         let cancelled = pipeline.isCancelled || Task.isCancelled
-        if generation == self.generation { activePipeline = nil }
+        if generation == self.generation {
+            activePipeline = nil
+            activePipelineOwner = nil
+        }
         guard cancelled else {
             // A non-cancelled verification that could not publish (for example, its selected
             // target changed) still settles the phase; it must never leave the window busy.
@@ -1103,7 +1248,7 @@ public final class InventoryViewModel {
             guard generation == self.updateGeneration else { return }
             self.installUpdatePresentation(preview: self.updatePreview, outcome: result.outcome)
             if let snapshot = result.snapshot {
-                self.publish(snapshot, updateFailure: nil)
+                self.publishFreshSnapshot(snapshot, observedAt: service.clock())
             } else if case .uvTool(let outcome) = result.outcome, outcome.processStarted {
                 self.clearOwnership(for: outcome.preview.registryID, includingUpdate: true)
             }
@@ -1439,7 +1584,7 @@ public final class InventoryViewModel {
                 outcome: result.outcome
             )
             if let snapshot = result.snapshot {
-                self.publish(snapshot, updateFailure: nil)
+                self.publishFreshSnapshot(snapshot, observedAt: service.clock())
             } else if result.launched {
                 // A launched removal must not leave the destructive action armed when the
                 // post-launch rescan failed or was cancelled. Clear only this entry's observation.
@@ -1574,31 +1719,61 @@ public final class InventoryViewModel {
     /// its identity is voided, and neither a partial snapshot nor a cancellation failure reaches the
     /// window. Cancellation itself is not a failure state — the caller's own task carries it.
     private func run(isInitialLaunch: Bool, isRescan: Bool, updateMode: UpdateProbeMode?) async {
-        invalidatePendingUpdate()
-        guard activePipeline == nil, updatePipeline == nil, uninstallPipeline == nil else { return }
+        await run(
+            isInitialLaunch: isInitialLaunch,
+            isRescan: isRescan,
+            updateMode: updateMode,
+            owner: .window,
+            preservePublishedFactsUntilAccepted: false
+        )
+    }
+
+    private func run(
+        isInitialLaunch: Bool,
+        isRescan: Bool,
+        updateMode: UpdateProbeMode?,
+        owner: PipelineOwner,
+        preservePublishedFactsUntilAccepted: Bool
+    ) async {
+        if owner == .window { invalidatePendingUpdate() }
+        guard activePipeline == nil, updatePipeline == nil, uninstallPipeline == nil else {
+            if owner == .automaticRefresh { automaticRefreshPolicy.finishAttempt() }
+            return
+        }
 
         generation &+= 1
         let generation = generation
+        if isInitialLaunch {
+            beginSavedInventoryRead(for: generation)
+        } else {
+            // A user action that supersedes startup may not be overwritten by a delayed display
+            // read. Live facts still replace the cached summary only when accepted below.
+            cancelSavedInventoryRead()
+        }
         // Every new action clears the previous verified update results and the previous failure
         // report BEFORE the scan: an old badge must never look like this action's result, and an old
         // error must not be presented as current while the new local facts are still loading.
-        publishClearedUpdates()
+        if !preservePublishedFactsUntilAccepted { publishClearedUpdates() }
         freshnessFailure = nil
         updateFailure = nil
         isCancelling = false
-        phase = isInitialLaunch ? .loadingLocal : .checkingUpdates
+        if updateMode != nil { isUpdateCheckInProgress = true }
+        phase = isInitialLaunch || owner == .automaticRefresh ? .loadingLocal : .checkingUpdates
 
         let service = self.service
         let pipeline = Task { @MainActor [weak self] in
             guard let self else { return }
             await self.runPipeline(
                 generation: generation,
+                isInitialLaunch: isInitialLaunch,
                 isRescan: isRescan,
                 updateMode: updateMode,
+                owner: owner,
                 service: service
             )
         }
         activePipeline = pipeline
+        activePipelineOwner = owner
         // The cancellation handler forwards THIS caller's cancellation to the pipeline it opened.
         // It runs synchronously on the cancelling thread and touches no actor state — `Task.cancel()`
         // is thread-safe and the pipeline observes it at its next suspension — so no isolated state
@@ -1620,7 +1795,11 @@ public final class InventoryViewModel {
         // an explicitly cancelled action stuck in a loading phase.
         let cancelled = pipeline.isCancelled || Task.isCancelled
         // Only the owning action clears the slot; a superseded action cannot release a newer one.
-        if generation == self.generation { activePipeline = nil }
+        if generation == self.generation {
+            activePipeline = nil
+            activePipelineOwner = nil
+            if updateMode != nil { isUpdateCheckInProgress = false }
+        }
 
         // A cancelled action settles by cancellation, never by failure: no obsolete snapshot and no
         // freshness error is published for it, and its identity is voided so a late completion from
@@ -1628,7 +1807,15 @@ public final class InventoryViewModel {
         // surface is non-throwing (the window's `.task` closure cannot throw) and the caller already
         // holds its own cancellation from the task that was cancelled.
         guard !cancelled else {
+            cancelSavedInventoryRead()
             invalidate(generation: generation)
+            if owner == .automaticRefresh {
+                // A fresh capture may already have replaced the session environment before the
+                // bounded scan observed cancellation. Keep visible local diagnostics, but revoke
+                // evidence that depended on the previous session environment.
+                disarmEnvironmentBoundEvidence()
+                automaticRefreshPolicy.finishAttempt()
+            }
             // Cancellation cleanup settles the visible phase rather than leaving the window
             // mid-load. An action cancelled before its local facts existed has nothing to show but
             // the initial state; one cancelled after they were published keeps them, because those
@@ -1639,8 +1826,16 @@ public final class InventoryViewModel {
             case .idle, .localReady, .ready, .failed:
                 break
             }
+            if isInitialLaunch, snapshot == nil, savedInventory == nil {
+                // A later explicit initial launch may retry a read that was cancelled before any
+                // display summary was obtained.
+                savedInventoryReadStarted = false
+                savedInventoryReadBaseGeneration = nil
+                savedInventoryReadLaunchGeneration = nil
+            }
             return
         }
+        if owner == .automaticRefresh { automaticRefreshPolicy.finishAttempt() }
     }
 
     /// Cancels the action that currently owns the pipeline and waits for it, so a window going away
@@ -1648,6 +1843,12 @@ public final class InventoryViewModel {
     /// Cancelling an idle view-model does nothing; it never starts a pipeline. A live presentation
     /// is cancelled regardless of which sheet minted it — this is the window's own teardown.
     public func cancel() async {
+        let canRetryStartupRead = activePipeline == nil
+            && phase == .idle
+            && snapshot == nil
+            && savedInventory == nil
+        cancelSavedInventoryRead()
+        if canRetryStartupRead { savedInventoryReadStarted = false }
         if updatePipeline != nil {
             await cancelUpdate(presenting: nil)
             return
@@ -1674,8 +1875,10 @@ public final class InventoryViewModel {
     /// current bounded tool scan before reporting a cancellation.
     private func runPipeline(
         generation: UInt64,
+        isInitialLaunch: Bool,
         isRescan: Bool,
         updateMode: UpdateProbeMode?,
+        owner: PipelineOwner,
         service: InventoryService
     ) async {
         if Task.isCancelled || generation != self.generation { return }
@@ -1687,13 +1890,23 @@ public final class InventoryViewModel {
 
             // Obsolete generations publish nothing at all — not even the local batch.
             guard generation == self.generation, !Task.isCancelled else { return }
-            self.publish(local, updateFailure: nil)
+            self.publishFreshSnapshot(local, observedAt: service.clock())
+            if (isInitialLaunch || isRescan) && !local.isDegradedEnvironment {
+                automaticRefreshPolicy.recordCaptureBackedScan(at: monotonicClock.now())
+            }
             self.phase = .localReady
         } catch {
             // An obsolete action's error is not this action's error — and a cancellation is not a
             // failure at all: the abandoned action publishes no freshness error for the window.
             guard generation == self.generation, !Task.isCancelled else { return }
+            if isRescan && owner == .automaticRefresh { disarmEnvironmentBoundEvidence() }
             self.freshnessFailure = Failure(error: error)
+            if updateMode != nil {
+                self.lastUpdateCheckObservation = InventoryUpdateCheckObservation(
+                    finishedAt: service.clock(),
+                    outcome: .failed
+                )
+            }
             self.phase = .failed
             return
         }
@@ -1715,6 +1928,10 @@ public final class InventoryViewModel {
         // A neutral probe outcome is not a failure: M6 reports per-tool typed reasons, and those
         // reasons are exactly what the window must keep showing.
         self.publish(probed, updateFailure: nil)
+        self.lastUpdateCheckObservation = InventoryUpdateCheckObservation(
+            finishedAt: service.clock(),
+            outcome: .completed
+        )
         self.phase = .ready
     }
 
@@ -1722,15 +1939,110 @@ public final class InventoryViewModel {
     /// preserved when it still exists; otherwise the first entry is chosen, or nil when the
     /// snapshot is empty.
     private func publish(_ snapshot: InventorySnapshot, updateFailure: Failure?) {
+        cancelSavedInventoryRead()
+        savedInventory = nil
+        savedInventoryDisplayNames = []
+        savedInventoryNamesResolved = false
         self.snapshot = snapshot
         self.updateFailure = updateFailure
         self.freshnessFailure = nil
         reconcileSelection()
     }
 
+    /// Starts the saved read beside the live scan. A cache result may publish only while the
+    /// original launch is still current and no accepted live snapshot exists.
+    private func beginSavedInventoryRead(for launchGeneration: UInt64?) {
+        guard let store = savedInventoryStore else { return }
+        if savedInventoryReadStarted {
+            if let launchGeneration { savedInventoryReadLaunchGeneration = launchGeneration }
+            return
+        }
+        savedInventoryReadStarted = true
+        savedInventoryReadBaseGeneration = generation
+        savedInventoryReadLaunchGeneration = launchGeneration
+        let readGeneration = savedInventoryReadGeneration
+        savedInventoryReadTask = Task { @MainActor [weak self] in
+            let cached = await store.read()
+            guard let self else { return }
+            defer {
+                if self.savedInventoryReadGeneration == readGeneration {
+                    self.savedInventoryReadTask = nil
+                }
+            }
+            guard self.isSavedInventoryReadCurrent(readGeneration),
+                  let cached
+            else {
+                return
+            }
+            self.savedInventory = cached
+            self.savedInventoryDisplayNames = []
+            self.savedInventoryNamesResolved = false
+
+            let names = await self.service.displayNames(forRegistryIDs: cached.installedRegistryIDs)
+            guard self.isSavedInventoryReadCurrent(readGeneration),
+                  self.savedInventory == cached
+            else {
+                return
+            }
+            self.savedInventoryDisplayNames = names
+            self.savedInventoryNamesResolved = true
+        }
+    }
+
+    private func isSavedInventoryReadCurrent(_ readGeneration: UInt64) -> Bool {
+        guard !Task.isCancelled,
+              activePipeline?.isCancelled != true,
+              savedInventoryReadGeneration == readGeneration,
+              snapshot == nil
+        else {
+            return false
+        }
+        if let launchGeneration = savedInventoryReadLaunchGeneration {
+            return generation == launchGeneration
+        }
+        return phase == .idle && generation == savedInventoryReadBaseGeneration
+    }
+
+    private func cancelSavedInventoryRead() {
+        savedInventoryReadGeneration &+= 1
+        savedInventoryReadTask?.cancel()
+        savedInventoryReadTask = nil
+        savedInventoryReadBaseGeneration = nil
+        savedInventoryReadLaunchGeneration = nil
+    }
+
+    /// Publishes accepted fresh local facts immediately and schedules the cache write separately.
+    /// The caller never waits for disk I/O; `SavedInventoryStore` uses its utility serial queue.
+    private func publishFreshSnapshot(_ snapshot: InventorySnapshot, observedAt: Date) {
+        publish(snapshot, updateFailure: nil)
+        guard let store = savedInventoryStore else { return }
+        Task { @MainActor in
+            _ = await store.write(snapshot: snapshot, observedAt: observedAt)
+        }
+    }
+
     /// Clears every update badge while keeping the local facts: the entries stay exactly as
     /// published, with the update outcome removed. No other fact is touched.
     private func publishClearedUpdates() {
+        guard let snapshot else { return }
+        self.snapshot = InventorySnapshot(
+            entries: snapshot.entries.map {
+                InventoryEntry(
+                    definition: $0.definition,
+                    diagnostic: $0.diagnostic,
+                    update: nil,
+                    ownership: nil
+                )
+            },
+            isDegradedEnvironment: snapshot.isDegradedEnvironment
+        )
+        reconcileSelection()
+    }
+
+    /// Keeps the last useful local diagnostics after a fresh environment capture cannot be
+    /// rescanned, while dropping update and ownership observations that depended on the old
+    /// session environment.
+    private func disarmEnvironmentBoundEvidence() {
         guard let snapshot else { return }
         self.snapshot = InventorySnapshot(
             entries: snapshot.entries.map {

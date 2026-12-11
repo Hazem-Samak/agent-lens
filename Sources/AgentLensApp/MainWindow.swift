@@ -15,7 +15,72 @@ public enum NavigationDestination: String, CaseIterable, Identifiable, Hashable 
     public var id: String { rawValue }
 }
 
+/// A gate entry outlives a closing window only while its owned work drains. The gate retains this
+/// small handle, never an NSWindow, and the app-owned automatic refresh has a separate entry.
+@MainActor
+private final class WindowLifecycleRegistration {
+    private let model: InventoryViewModel
+    private var actionTask: Task<Void, Never>?
+    private var token: UUID?
+    private var drainTask: Task<Void, Never>?
+    private var isVisible = false
+
+    init(model: InventoryViewModel) {
+        self.model = model
+    }
+
+    func setActionTask(_ task: Task<Void, Never>?) {
+        actionTask = task
+    }
+
+    func appear() {
+        isVisible = true
+        if drainTask == nil, token == nil { register() }
+    }
+
+    func disappear() async {
+        isVisible = false
+        if let drainTask {
+            await drainTask.value
+            return
+        }
+        guard let closingToken = token else { return }
+        let task = Task { @MainActor in
+            await self.cancelAndJoin()
+            AppLifecycleGate.shared.unregister(closingToken)
+            if self.token == closingToken { self.token = nil }
+            self.drainTask = nil
+            if self.isVisible { self.register() }
+        }
+        drainTask = task
+        await task.value
+    }
+
+    private func register() {
+        token = AppLifecycleGate.shared.register(
+            shouldWait: { [self] in
+                actionTask != nil || model.isBusy || model.isUpdateSheetPresented
+                    || model.isUninstallSheetPresented || drainTask != nil
+            },
+            cancelAndJoin: { [self] in await cancelAndJoin() }
+        )
+    }
+
+    private func cancelAndJoin() async {
+        let action = actionTask
+        let updateToken = model.updatePresentationToken
+        let uninstallToken = model.uninstallPresentationToken
+        action?.cancel()
+        await model.cancelWindowOwnedWork()
+        if let updateToken { await model.cancelUpdate(presenting: updateToken) }
+        if let uninstallToken { await model.cancelUninstall(presenting: uninstallToken) }
+        if let action { await action.value }
+    }
+}
+
 public struct MainWindow: View {
+    @Environment(\.openWindow) private var openWindow
+
     private var _model: State<InventoryViewModel>
     private var model: InventoryViewModel {
         get { _model.wrappedValue }
@@ -34,7 +99,8 @@ public struct MainWindow: View {
         nonmutating set { _activeActionTask.wrappedValue = newValue }
     }
 
-    private var _lifecycleToken: State<UUID?> = State(initialValue: nil)
+    private var _windowLifecycle: State<WindowLifecycleRegistration>
+    private let retentionController: AppRetentionController?
 
     private var _focusedDestination = FocusState<NavigationDestination?>()
     private var focusedDestination: NavigationDestination? {
@@ -42,11 +108,27 @@ public struct MainWindow: View {
         nonmutating set { _focusedDestination.wrappedValue = newValue }
     }
 
-    public init(service: InventoryService = Self.makeDefaultService()) {
-        self._model = State(initialValue: InventoryViewModel(service: service))
+    public init(
+        service: InventoryService = Self.makeDefaultService(),
+        savedInventoryStore: SavedInventoryStore? = nil
+    ) {
+        let model = InventoryViewModel(
+            service: service,
+            savedInventoryStore: savedInventoryStore
+        )
+        self._model = State(initialValue: model)
         self._selectedDestination = State(initialValue: .overview)
         self._activeActionTask = State(initialValue: nil)
-        self._lifecycleToken = State(initialValue: nil)
+        self._windowLifecycle = State(initialValue: WindowLifecycleRegistration(model: model))
+        self.retentionController = nil
+    }
+
+    init(model: InventoryViewModel, retentionController: AppRetentionController) {
+        self._model = State(initialValue: model)
+        self._selectedDestination = State(initialValue: .overview)
+        self._activeActionTask = State(initialValue: nil)
+        self._windowLifecycle = State(initialValue: WindowLifecycleRegistration(model: model))
+        self.retentionController = retentionController
     }
 
     public static func makeDefaultService() -> InventoryService {
@@ -83,19 +165,12 @@ public struct MainWindow: View {
             // The launch destination is Overview; writing the same values is a no-op for the
             // ViewModel's invalidation hooks (it compares before releasing).
             applyDestination(selectedDestination)
-            if _lifecycleToken.wrappedValue == nil {
-                _lifecycleToken.wrappedValue = AppLifecycleGate.shared.register(
-                    shouldWait: {
-                        model.isBusy || activeActionTask != nil
-                            || model.isUpdateSheetPresented || model.isUninstallSheetPresented
-                    },
-                    cancelAndJoin: {
-                        cancelActiveAction()
-                        await model.cancel()
-                        await model.cancelUpdate(presenting: nil)
-                        await model.cancelUninstall(presenting: nil)
-                    }
-                )
+            _windowLifecycle.wrappedValue.appear()
+            if let retentionController {
+                let openWindow = openWindow
+                retentionController.installOpenMainWindowAction { [openWindow] in
+                    openWindow(id: AppRetentionController.mainWindowID)
+                }
             }
         }
         .task {
@@ -234,15 +309,11 @@ public struct MainWindow: View {
             .interactiveDismissDisabled(model.isExecutingUninstall)
         }
         .background(WindowCloseObserver(onClose: {
-            cancelActiveAction()
-            await model.cancelUpdate(presenting: nil)
-            await model.cancelUninstall(presenting: nil)
+            await _windowLifecycle.wrappedValue.disappear()
         }))
         .onDisappear {
-            cancelActiveAction()
             Task { @MainActor in
-                await model.cancelUpdate(presenting: nil)
-                await model.cancelUninstall(presenting: nil)
+                await _windowLifecycle.wrappedValue.disappear()
             }
         }
     }
@@ -298,11 +369,13 @@ public struct MainWindow: View {
         let task = Task { @MainActor in
             defer {
                 activeActionTask = nil
+                _windowLifecycle.wrappedValue.setActionTask(nil)
             }
             guard !Task.isCancelled else { return }
             await perform()
         }
         activeActionTask = task
+        _windowLifecycle.wrappedValue.setActionTask(task)
     }
 
     private func cancelCurrentAction() {
@@ -553,12 +626,14 @@ public struct MainWindow: View {
         focusedDestination = target
     }
 
-    /// Every badge is a published snapshot fact; a zero shows `0` rather than disappearing.
-    /// Diagnostics and Settings have no count to state, so they have no badge.
+    /// Every badge is a live published snapshot fact. Before the first accepted snapshot (including
+    /// while a saved display is shown), inventory counts stay absent; a successful live zero remains
+    /// an explicit `0`. Diagnostics and Settings have no count to state.
     private func badgeCount(_ destination: NavigationDestination) -> Int? {
-        switch destination {
+        guard let snapshot = model.snapshot else { return nil }
+        return switch destination {
         case .overview:
-            model.snapshot?.conflictToolCount ?? 0
+            snapshot.conflictToolCount
         case .aiAgents:
             installedCount(in: .aiAgent)
         case .aiCodingTools:
@@ -566,7 +641,7 @@ public struct MainWindow: View {
         case .aiHarnesses:
             installedCount(in: .aiHarness)
         case .updates:
-            model.updateAvailableCount
+            snapshot.updateAvailableCount
         case .diagnostics, .settings:
             nil
         }
@@ -730,20 +805,22 @@ public struct MainWindow: View {
     @ToolbarContentBuilder
     private var toolbarItems: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
-            HStack(spacing: 6) {
-                Text("\(model.knownToolCount) known, \(model.installedToolCount) installed")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                if model.updateAvailableCount > 0 {
-                    Text("• \(model.updateAvailableCount) update available")
+            if let snapshot = model.snapshot {
+                HStack(spacing: 6) {
+                    Text("\(snapshot.knownToolCount) known, \(snapshot.installedToolCount) installed")
                         .font(.caption)
                         .foregroundColor(.secondary)
-                }
-                let conflictCount = model.snapshot?.conflictToolCount ?? 0
-                if conflictCount > 0 {
-                    Text(conflictCount == 1 ? "• 1 conflict tool" : "• \(conflictCount) conflict tools")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
+                    if snapshot.updateAvailableCount > 0 {
+                        Text("• \(snapshot.updateAvailableCount) update available")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    let conflictCount = snapshot.conflictToolCount
+                    if conflictCount > 0 {
+                        Text(conflictCount == 1 ? "• 1 conflict tool" : "• \(conflictCount) conflict tools")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
                 }
             }
         }
@@ -890,6 +967,8 @@ public final class AppLifecycleGate {
         entries.values.contains { $0.shouldWait() }
     }
 
+    public var isTerminating: Bool { terminationInProgress }
+
     /// True exactly once for the first termination request that has active work.
     public func beginTermination() -> Bool {
         guard !terminationInProgress, needsWait else { return false }
@@ -910,7 +989,19 @@ public final class AppLifecycleGate {
 @MainActor
 public class AgentLensTerminationDelegate: NSObject, NSApplicationDelegate {
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        true
+        !UserDefaults.standard.bool(forKey: AppRetentionController.menuBarPreferenceKey)
+    }
+
+    public func applicationShouldHandleReopen(
+        _ sender: NSApplication,
+        hasVisibleWindows flag: Bool
+    ) -> Bool {
+        guard !flag else { return false }
+        guard let controller = AppRetentionController.registeredProductionController else {
+            return false
+        }
+        controller.openMainWindow()
+        return true
     }
 
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

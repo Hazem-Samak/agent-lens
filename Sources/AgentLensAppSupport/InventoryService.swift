@@ -141,6 +141,20 @@ public struct InventoryService: Sendable {
         )
     }
 
+    /// Resolves display names for saved registry IDs without capturing the login-shell environment
+    /// or scanning tools. Registry loading/validation runs on the utility queue; missing IDs and a
+    /// registry load failure produce fewer names, while the caller retains the saved counts.
+    public func displayNames(forRegistryIDs registryIDs: [String]) async -> [String] {
+        guard !registryIDs.isEmpty else { return [] }
+        let registry = self.registry
+        return await Self.offUtilityQueue {
+            guard let definitions = try? registry() else { return [] }
+            return registryIDs.compactMap { registryID in
+                definitions.first { $0.id == registryID }?.displayName
+            }
+        }
+    }
+
     /// Scans every registry definition in registry order, off the caller's executor.
     ///
     /// The registry is validated and the definitions are frozen BEFORE any scan, so a definition can

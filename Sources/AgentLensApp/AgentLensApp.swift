@@ -304,10 +304,15 @@ struct AgentLensCommands: Commands {
 
 struct AgentLensApp: App {
     @NSApplicationDelegateAdaptor(AgentLensTerminationDelegate.self) private var terminationDelegate
+    private let retention = AppRetentionController.shared
+
+    init() {
+        AppRetentionController.registerProductionController(AppRetentionController.shared)
+    }
 
     var body: some Scene {
-        Window("Agent Lens", id: "main") {
-            MainWindow()
+        Window("Agent Lens", id: AppRetentionController.mainWindowID) {
+            MainWindow(model: retention.model, retentionController: retention)
         }
         .defaultSize(width: 960, height: 600)
         .commands {
