@@ -646,3 +646,63 @@ private func makeNeutralRetentionRunner(_ fixture: AppBrewFixture) -> RecordingM
     #expect(runner.invocations > 1)
     #expect(model.lastUpdateCheckObservation?.outcome == .completed)
 }
+
+@MainActor
+@Test func scheduledCheckRejectedAdmissionDoesNotLeaveTheDeadlineDue() async throws {
+    let fixture = try makeAppBrewFixture("retention-scheduled-rejected-admission")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    try fixture.installKeg(formula: "codex", keg: "0.162.1", version: "0.162.1")
+    let runner = makeNeutralRetentionRunner(fixture)
+    let (service, _) = makeRetentionService(
+        fixture: fixture,
+        scanner: RefreshCountGateScanner().makeScanner(),
+        runner: runner
+    )
+    let clock = MutableMonotonicClock()
+    let model = InventoryViewModel(
+        service: service,
+        monotonicClock: InventoryMonotonicClock(now: { clock.now() })
+    )
+    await model.launch()
+    let managerCallsBefore = runner.invocationCount
+    var observedDisposition: ScheduledUpdateCheckDisposition?
+
+    let scheduler = PeriodicUpdateScheduler(
+        clock: InventoryMonotonicClock(now: { clock.now() }),
+        sleeper: { duration in
+            try await Task.sleep(for: duration, clock: ContinuousClock())
+        },
+        attempt: { _ in
+            // A refusing callback models the model rejecting the scheduled admission. The model
+            // returns .cancelled without touching the pipeline or publishing a last-check fact.
+            let disposition = await model.checkForUpdatesAutomatically { false }
+            observedDisposition = disposition
+            return disposition
+        }
+    )
+    await scheduler.setEnabled(true)
+    let dueAt = clock.now() + PeriodicUpdateSchedule.interval
+    #expect(scheduler.nextAttemptAt == dueAt)
+
+    clock.advance(PeriodicUpdateSchedule.interval)
+    scheduler.checkIfDue()
+
+    let retryAt = clock.now() + PeriodicUpdateSchedule.blockedRetryDelay
+    let deadline = Date().addingTimeInterval(5)
+    while scheduler.nextAttemptAt != retryAt {
+        guard Date() < deadline else {
+            Issue.record("a rejected admission left the schedule immediately due")
+            break
+        }
+        try await Task.sleep(nanoseconds: 2_000_000)
+    }
+
+    #expect(observedDisposition == .cancelled)
+    #expect(scheduler.nextAttemptAt! > clock.now())
+    #expect(!scheduler.isAttemptInFlight)
+    #expect(runner.invocationCount == managerCallsBefore)
+    #expect(model.lastUpdateCheckObservation == nil)
+
+    await scheduler.stopAndJoin()
+    #expect(!scheduler.hasWork)
+}

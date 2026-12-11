@@ -205,13 +205,18 @@ public final class PeriodicUpdateScheduler {
                 return true
             }
 
+            // An admitted check owns the in-flight flag. Release it on every exit path, including
+            // the generation guard below, so a stale flag can never block a later admission.
+            defer { self.schedule.finishAttempt() }
+
             guard generation == self.generation, self.checkTaskID == id else { return }
             if admitted {
-                self.schedule.finishAttempt()
                 if disposition == .cancelled, self.schedule.isEnabled {
                     _ = self.schedule.deferDueAttempt(at: self.clock.now())
                 }
-            } else if disposition == .deferred {
+            } else {
+                // A rejected attempt leaves nextAttemptAt unchanged. If it is still due, bound the
+                // retry so the wait loop cannot immediately refire with zero delay.
                 _ = self.schedule.deferDueAttempt(at: self.clock.now())
             }
             self.clearCheckTask(ifMatching: id)

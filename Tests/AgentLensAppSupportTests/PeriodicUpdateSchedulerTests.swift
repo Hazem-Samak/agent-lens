@@ -338,3 +338,130 @@ private func waitForPeriodicCondition(
     _ = try? await unrelatedManualWork.value
     #expect(!scheduler.hasWork)
 }
+
+@MainActor
+@Test func periodicSchedulerRejectedAdmissionLeavesBoundedRetryDeadline() async throws {
+    let clock = MutablePeriodicClock()
+    let sleeper = ControllablePeriodicSleeper()
+    // A .cancelled disposition does not call onAdmitted, so this is a rejection with no admission.
+    let recorder = PeriodicAttemptRecorder(dispositions: [.cancelled])
+    let scheduler = PeriodicUpdateScheduler(
+        clock: InventoryMonotonicClock(now: { clock.now() }),
+        sleeper: { try await sleeper.sleep($0) },
+        attempt: { onAdmitted in recorder.attempt(onAdmitted: onAdmitted) }
+    )
+
+    await scheduler.setEnabled(true)
+    try await waitForPeriodicCondition { sleeper.waitingCount == 1 }
+
+    clock.advance(PeriodicUpdateSchedule.interval)
+    let retryAt = clock.now() + PeriodicUpdateSchedule.blockedRetryDelay
+    sleeper.resumeNext()
+
+    try await waitForPeriodicCondition { scheduler.nextAttemptAt == retryAt }
+    #expect(recorder.callCount == 1)
+    #expect(recorder.admissionCount == 0)
+    #expect(!scheduler.isAttemptInFlight)
+    #expect(scheduler.nextAttemptAt! > clock.now())
+    try await waitForPeriodicCondition { sleeper.waitingCount == 1 }
+
+    await scheduler.stopAndJoin()
+    #expect(!scheduler.hasWork)
+}
+
+@MainActor
+@Test func periodicSchedulerRepeatedRejectionsSettleAtBoundedDelays() async throws {
+    let clock = MutablePeriodicClock()
+    let sleeper = ControllablePeriodicSleeper()
+    let recorder = PeriodicAttemptRecorder(
+        dispositions: [.cancelled, .cancelled, .cancelled]
+    )
+    let scheduler = PeriodicUpdateScheduler(
+        clock: InventoryMonotonicClock(now: { clock.now() }),
+        sleeper: { try await sleeper.sleep($0) },
+        attempt: { onAdmitted in recorder.attempt(onAdmitted: onAdmitted) }
+    )
+
+    await scheduler.setEnabled(true)
+    try await waitForPeriodicCondition { sleeper.waitingCount == 1 }
+
+    for round in 1...3 {
+        if round == 1 {
+            clock.advance(PeriodicUpdateSchedule.interval)
+        } else {
+            clock.advance(PeriodicUpdateSchedule.blockedRetryDelay)
+        }
+        let retryAt = clock.now() + PeriodicUpdateSchedule.blockedRetryDelay
+        sleeper.resumeNext()
+
+        try await waitForPeriodicCondition {
+            recorder.callCount == round && scheduler.nextAttemptAt == retryAt
+        }
+        try await waitForPeriodicCondition { sleeper.waitingCount == 1 }
+        #expect(recorder.admissionCount == 0)
+        #expect(scheduler.nextAttemptAt! > clock.now())
+
+        // With no further clock advance the loop must wait on the bounded delay, not refire.
+        try await Task.sleep(nanoseconds: 20_000_000)
+        #expect(recorder.callCount == round)
+        #expect(sleeper.waitingCount == 1)
+    }
+
+    await scheduler.stopAndJoin()
+    #expect(!scheduler.hasWork)
+}
+
+@MainActor
+@Test func periodicSchedulerRejectedAdmissionCannotBlockTheNextAdmission() async throws {
+    let clock = MutablePeriodicClock()
+    let sleeper = ControllablePeriodicSleeper()
+    // First due check is rejected without admission; the next one admits and completes.
+    let recorder = PeriodicAttemptRecorder(dispositions: [.cancelled, .completed])
+    let scheduler = PeriodicUpdateScheduler(
+        clock: InventoryMonotonicClock(now: { clock.now() }),
+        sleeper: { try await sleeper.sleep($0) },
+        attempt: { onAdmitted in recorder.attempt(onAdmitted: onAdmitted) }
+    )
+
+    await scheduler.setEnabled(true)
+    try await waitForPeriodicCondition { sleeper.waitingCount == 1 }
+
+    clock.advance(PeriodicUpdateSchedule.interval)
+    let retryAt = clock.now() + PeriodicUpdateSchedule.blockedRetryDelay
+    sleeper.resumeNext()
+    try await waitForPeriodicCondition { scheduler.nextAttemptAt == retryAt }
+    try await waitForPeriodicCondition { sleeper.waitingCount == 1 }
+    #expect(recorder.admissionCount == 0)
+    #expect(!scheduler.isAttemptInFlight)
+
+    clock.advance(PeriodicUpdateSchedule.blockedRetryDelay)
+    sleeper.resumeNext()
+    try await waitForPeriodicCondition {
+        recorder.admissionCount == 1 && !scheduler.isAttemptInFlight
+    }
+    #expect(scheduler.lastAdmittedAttemptAt == clock.now())
+    #expect(scheduler.nextAttemptAt == clock.now() + PeriodicUpdateSchedule.interval)
+
+    await scheduler.stopAndJoin()
+    #expect(!scheduler.hasWork)
+}
+
+@Test func periodicScheduleStaleInFlightFlagCannotPermanentlyBlockAdmission() {
+    var schedule = PeriodicUpdateSchedule()
+    schedule.setEnabled(true, at: .zero)
+    let firstDue = PeriodicUpdateSchedule.interval
+    let firstAdmission = schedule.recordAdmission(at: firstDue)
+    #expect(firstAdmission)
+    #expect(schedule.isAttemptInFlight)
+
+    let secondDue = firstDue + PeriodicUpdateSchedule.interval
+    // While the flag is stale the retry cannot admit.
+    let staleRetryAdmission = schedule.recordAdmission(at: secondDue)
+    #expect(!staleRetryAdmission)
+    schedule.finishAttempt()
+    #expect(!schedule.isAttemptInFlight)
+    // Once released, the same due deadline admits normally.
+    let recoveredAdmission = schedule.recordAdmission(at: secondDue)
+    #expect(recoveredAdmission)
+    #expect(schedule.lastAdmittedAttemptAt == secondDue)
+}
