@@ -54,7 +54,7 @@ The app diagnoses first and manages second. It is not a generic package manager,
 | M13 | Complete Homebrew management | Delivered to `main` at `37bf2f4` (PR #4, 2026-11-27) |
 | M14 | Python tool support | Delivered to `main` at `24e3254` (PR #5, 2026-12-03). Hosted CI [run 47121240808](https://github.com/Hazem-Samak/agent-lens/actions/runs/47121240808) passed at that SHA |
 | M15 | Cargo tool support | Closed after feasibility; Cargo support deferred, not delivered |
-| M16 | Cached launch, menu bar, and opt-in refresh | Technically accepted on `codex/m16-retention` on 2026-12-11; pull request #7 is open against `main` and is not merged. Delivery to `main` and any release remain a separate owner decision. [Acceptance](walkthroughs/M16-acceptance.md) |
+| M16 | Cached launch, menu bar, and opt-in refresh | Technically accepted on `codex/m16-retention` on 2026-12-12; pull request #7 is open against `main` and is not merged. Delivery to `main` and any release remain a separate owner decision. The 300 ms first saved-summary draw target was not met. [Acceptance](walkthroughs/M16-acceptance.md) |
 | M17 | Feature-complete unsigned app with retention and companion CLI | Release-engineering entry point |
 | M18 | Clean release candidate | Requires every advertised capability measured |
 | M19 | Signed public distribution and app self-update | Full scoped finish line |
@@ -164,7 +164,7 @@ accepted npm Update and Uninstall.
 
 ### M16 — cached launch, menu bar, and opt-in refresh
 
-**Status:** Technically accepted on `codex/m16-retention`. Pull request #7 is open against `main` and is not merged; delivery to `main` and any release remain a separate owner decision. The branch contains the implementation and [acceptance evidence](walkthroughs/M16-acceptance.md).
+**Status:** Technically accepted on `codex/m16-retention`. Pull request #7 is open against `main` and is not merged; delivery to `main` and any release remain a separate owner decision. The branch contains the implementation and [acceptance evidence](walkthroughs/M16-acceptance.md). The measured first saved-summary draw was 257.8–316.9 ms over six instrumented launches, so the sub-300 ms target below was **not met**; the owner accepted the milestone with that miss disclosed rather than with the endpoint weakened.
 
 **User result:** useful dated inventory appears immediately on relaunch, and a lightweight menu-bar item surfaces known updates/conflicts.
 
