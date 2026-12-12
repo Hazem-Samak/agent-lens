@@ -69,6 +69,19 @@ public struct InventoryEntry: Equatable, Sendable {
     public var installState: InstallState { diagnostic.detectedTool.state }
 }
 
+/// How much of the installed catalogue a snapshot's update answers actually cover.
+///
+/// One decision, made once, so the menu item, the Settings line and the Overview can never
+/// disagree about whether every tool was really answered.
+public enum UpdateAnswerCoverage: Equatable, Sendable {
+    /// No probe has produced any answer yet: nothing has been established.
+    case none
+    /// An installed tool is unaccounted for — it carries no answer, or its answer is unknown.
+    case incomplete
+    /// Every installed tool carries a definitive answer.
+    case complete
+}
+
 /// The complete local inventory for one scan, plus the optional typed update outcomes.
 public struct InventorySnapshot: Equatable, Sendable {
 
@@ -100,6 +113,29 @@ public struct InventorySnapshot: Equatable, Sendable {
             if case .updateAvailable = entry.updateStatus { return true }
             return false
         }.count
+    }
+
+    /// The coverage of this snapshot's per-tool update answers.
+    ///
+    /// Only an INSTALLED tool has an update question. A tool that is not installed is never a
+    /// gap: its neutral "not installed" answer leaves a check complete, because there was
+    /// nothing to check. An installed tool whose answer is unknown — a failed, rate-limited,
+    /// offline or otherwise unresolved probe — IS a gap, and keeps a check from reporting
+    /// itself as clean.
+    public var updateAnswerCoverage: UpdateAnswerCoverage {
+        guard entries.contains(where: { $0.update != nil }) else { return .none }
+        var unresolved = 0
+        var questioned = 0
+        for entry in entries where entry.installState != .notInstalled {
+            questioned += 1
+            guard let status = entry.updateStatus else {
+                unresolved += 1
+                continue
+            }
+            if case .unknown = status { unresolved += 1 }
+        }
+        if questioned == 0 { return .complete }
+        return unresolved == 0 ? .complete : .incomplete
     }
 
     /// Tools whose selected installation is a declared extra-root candidate rather than a PATH

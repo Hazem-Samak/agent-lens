@@ -68,6 +68,12 @@ private let retentionBrewRegistry = Data("""
 {"schemaVersion":2,"detectors":[{"id":"codex-id","displayName":"Codex","executableName":"codex","category":"aiAgent","packages":[{"manager":"homebrewFormula","name":"codex"}],"acceptedOperations":["homebrewFormulaUpdate","homebrewFormulaUninstall"],"versionQuery":{"arguments":["--version"],"stream":"stdout","line":"first"}}]}
 """.utf8)
 
+/// Two catalogue entries: one installed Homebrew formula and one tool that is absent.
+/// The absent tool has no update question, so it must never make a check look unanswered.
+private let retentionTwoToolRegistry = Data("""
+{"schemaVersion":2,"detectors":[{"id":"codex-id","displayName":"Codex","executableName":"codex","category":"aiAgent","packages":[{"manager":"homebrewFormula","name":"codex"}],"acceptedOperations":["homebrewFormulaUpdate","homebrewFormulaUninstall"],"versionQuery":{"arguments":["--version"],"stream":"stdout","line":"first"}},{"id":"aider-id","displayName":"Aider","executableName":"aider","category":"aiAgent","packages":[],"versionQuery":{"arguments":["--version"],"stream":"stdout","line":"first"}}]}
+""".utf8)
+
 private func makeRetentionService(
     fixture: AppBrewFixture,
     scanner: @escaping InventoryService.DiagnosticScanner,
@@ -464,6 +470,60 @@ private func makeNeutralRetentionRunner(_ fixture: AppBrewFixture) -> RecordingM
         Issue.record("expected an unknown per-tool result, got \(status)")
     }
     #expect(model.lastUpdateCheckObservation?.outcome == .completed)
+}
+
+@MainActor
+@Test func scheduledCheckWithAnUnansweredInstalledToolReportsAnIncompleteCheck() async throws {
+    let fixture = try makeAppBrewFixture("retention-scheduled-incomplete")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    try fixture.installKeg(formula: "codex", keg: "0.162.1", version: "0.162.1")
+    let scanner = RefreshCountGateScanner()
+    let runner = RecordingManagerRunner { _, _ in .failure(.spawnFailure) }
+    let (service, _) = makeRetentionService(
+        fixture: fixture,
+        scanner: scanner.makeScanner(),
+        runner: runner
+    )
+    let model = InventoryViewModel(service: service)
+    await model.launch()
+
+    let disposition = await model.checkForUpdatesAutomatically { true }
+
+    #expect(disposition == .completed)
+    #expect(model.lastUpdateCheckObservation?.outcome == .completed)
+    // The check itself ran to completion, but the installed tool could not be answered. The
+    // status line must say so instead of reporting an unqualified success.
+    #expect(model.snapshot?.updateAnswerCoverage == UpdateAnswerCoverage.incomplete)
+    #expect(model.updateCheckStatusText.hasPrefix("Last check incomplete:"))
+}
+
+@MainActor
+@Test func aNotInstalledCatalogueEntryIsNotAnUnansweredTool() async throws {
+    let fixture = try makeAppBrewFixture("retention-scheduled-not-installed")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    try fixture.installKeg(formula: "codex", keg: "0.162.1", version: "0.162.1")
+    let scanner = RefreshCountGateScanner()
+    let runner = makeNeutralRetentionRunner(fixture)
+    let (service, _) = makeRetentionService(
+        fixture: fixture,
+        scanner: scanner.makeScanner(),
+        runner: runner,
+        registry: { try DetectorRegistry.validate(data: retentionTwoToolRegistry) }
+    )
+    let model = InventoryViewModel(service: service)
+    await model.launch()
+
+    #expect(model.snapshot?.entries.count == 2)
+    #expect(model.snapshot?.updateAnswerCoverage == UpdateAnswerCoverage.none)
+
+    let disposition = await model.checkForUpdatesAutomatically { true }
+
+    #expect(disposition == .completed)
+    // The absent catalogue entry had no update question at all, so the check that answered the
+    // installed tool is complete and must not read as unanswered.
+    #expect(model.snapshot?.updateAnswerCoverage == UpdateAnswerCoverage.complete)
+    #expect(model.updateCheckStatusText.hasPrefix("Last check:"))
+    #expect(!model.updateCheckStatusText.hasPrefix("Last check incomplete"))
 }
 
 @MainActor

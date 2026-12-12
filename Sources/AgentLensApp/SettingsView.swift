@@ -157,7 +157,7 @@ public struct SettingsView: View {
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
             Toggle("Check for updates automatically", isOn: $periodicChecksEnabled)
-            Text("When enabled, Agent Lens checks for available updates once a day while the app is open. A check only reports availability; it does not install or change anything. Checks pause while another operation or confirmation is active, and no check runs while Agent Lens is closed.")
+            Text("When enabled, Agent Lens checks for available updates once a day while the app is open. A check only reports availability; it does not install or change anything. While another operation or confirmation is active the check waits and is retried about a minute later, and no check runs while Agent Lens is closed.")
                 .font(.caption)
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

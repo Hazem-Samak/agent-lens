@@ -102,27 +102,17 @@ final class AppRetentionController {
     }
 
     private func compactUpdateCount(for snapshot: InventorySnapshot) -> String {
-        let statuses = snapshot.entries.compactMap { $0.update?.status }
         let available = snapshot.updateAvailableCount
         if available > 0 { return String(available) }
-        guard !statuses.isEmpty,
-              statuses.count == snapshot.entries.count,
-              !statuses.contains(where: { if case .unknown = $0 { true } else { false } })
-        else {
-            return "?"
-        }
+        guard snapshot.updateAnswerCoverage == .complete else { return "?" }
         return "0"
     }
 
     private func updateSummary(for snapshot: InventorySnapshot) -> String {
-        let statuses = snapshot.entries.compactMap { $0.update?.status }
-        guard !statuses.isEmpty else { return "Updates not checked" }
+        guard snapshot.updateAnswerCoverage != .none else { return "Updates not checked" }
         let available = snapshot.updateAvailableCount
         if available > 0 { return "\(available) updates available" }
-        guard statuses.count == snapshot.entries.count else { return "Updates unknown" }
-        if statuses.contains(where: { if case .unknown = $0 { true } else { false } }) {
-            return "Updates unknown"
-        }
+        guard snapshot.updateAnswerCoverage == .complete else { return "Updates unknown" }
         return "0 updates"
     }
 

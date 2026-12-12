@@ -495,7 +495,7 @@ public final class InventoryViewModel {
     /// action observes the slot synchronously.
     private var activePipeline: Task<Void, Never>?
     @ObservationIgnored private var activePipelineOwner: PipelineOwner?
-    private var savedInventoryReadTask: Task<Void, Never>?
+    @ObservationIgnored private var savedInventoryReadTask: Task<Void, Never>?
     @ObservationIgnored private var savedInventoryReadGeneration: UInt64 = 0
     @ObservationIgnored private var savedInventoryReadStarted = false
     @ObservationIgnored private var savedInventoryReadBaseGeneration: UInt64?
@@ -711,6 +711,12 @@ public final class InventoryViewModel {
         let date = observation.finishedAt.formatted(date: .abbreviated, time: .shortened)
         switch observation.outcome {
         case .completed:
+            // A check that could not answer for an installed tool did not establish that
+            // everything is current. The per-tool unknown reasons stay on the snapshot; this
+            // line says so instead of reporting an unqualified success.
+            if let coverage = snapshot?.updateAnswerCoverage, coverage == .incomplete {
+                return "Last check incomplete: \(date)"
+            }
             return "Last check: \(date)"
         case .failed:
             return "Last check failed: \(date)"

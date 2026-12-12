@@ -43,7 +43,7 @@ The saved summary uses `~/Library/Caches/AgentLens/inventory-display-v1.json`. I
 
 In Settings, **Show Agent Lens in the Menu Bar** adds an optional summary of known updates and PATH conflicts. With the item enabled, closing the main window keeps Agent Lens running. Open Agent Lens from the status menu or Dock to return to the same session.
 
-**Check for updates automatically** is a separate, default-off setting. Enabling it starts a daily interval while Agent Lens is running. The check reports availability through the same cache-eligible path as Check Updates. Checks wait while a scan, confirmation, or package operation is active. Settings shows when the current session last finished a manual or automatic check. [M16 verification](walkthroughs/M16-acceptance.md).
+**Check for updates automatically** is a separate, default-off setting. Enabling it starts a daily interval while Agent Lens is running. The check reports availability through the same cache-eligible path as Check Updates. While a scan, confirmation, or package operation is active the check waits and is retried about a minute later. Settings shows when the current session last finished a manual or automatic check, and says so plainly when that check could not answer for an installed tool. [M16 verification](walkthroughs/M16-acceptance.md).
 
 ## Usage
 
