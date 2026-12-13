@@ -527,6 +527,54 @@ private func makeNeutralRetentionRunner(_ fixture: AppBrewFixture) -> RecordingM
 }
 
 @MainActor
+@Test func lastCheckCoverageBelongsToItsObservationNotToLaterLiveFacts() async throws {
+    let fixture = try makeAppBrewFixture("retention-check-coverage-observation")
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    try fixture.installKeg(formula: "codex", keg: "0.162.1", version: "0.162.1")
+    let runner = ControlledManagerRunner(script: { _, _ in .failure(.spawnFailure) })
+    let (service, _) = makeRetentionService(
+        fixture: fixture,
+        scanner: RefreshCountGateScanner().makeScanner(),
+        runner: runner
+    )
+    let model = InventoryViewModel(service: service)
+    await model.launch()
+
+    #expect(await model.checkForUpdatesAutomatically { true } == .completed)
+    let observation = try #require(model.lastUpdateCheckObservation)
+    #expect(observation.outcome == .completed)
+    #expect(observation.coverage == UpdateAnswerCoverage.incomplete)
+    #expect(model.snapshot?.updateAnswerCoverage == UpdateAnswerCoverage.incomplete)
+    let incompleteLine = model.updateCheckStatusText
+    #expect(incompleteLine.hasPrefix("Last check incomplete:"))
+
+    // A local-only rescan replaces the live facts and, with them, every update answer. The check
+    // that produced those answers is still the last check, so its line and its timestamp must
+    // survive unchanged even though the live coverage no longer agrees with it.
+    await model.rescan()
+    #expect(model.snapshot?.updateAnswerCoverage == UpdateAnswerCoverage.none)
+    #expect(model.lastUpdateCheckObservation == observation)
+    #expect(model.updateCheckStatusText == incompleteLine)
+
+    // A later check cancelled mid-probe publishes no observation either: the previous incomplete
+    // line and timestamp stand, while the live coverage stays its own independent fact.
+    runner.armGate()
+    let cancelledCheck = Task { await model.checkForUpdates() }
+    try await runner.waitForGatedCall()
+    #expect(model.isUpdateCheckInProgress)
+    cancelledCheck.cancel()
+    try await awaitMainActorHeartbeat(MainActorHeartbeat())
+    await runner.releaseGate()
+    await cancelledCheck.value
+
+    #expect(!model.isUpdateCheckInProgress)
+    #expect(model.lastUpdateCheckObservation == observation)
+    #expect(model.updateCheckStatusText == incompleteLine)
+    #expect(model.snapshot?.updateAnswerCoverage == UpdateAnswerCoverage.none)
+    #expect(!model.isBusy)
+}
+
+@MainActor
 @Test func localOnlyRescanKeepsTheLastCheckStatusWithoutClaimingACheckIsActive() async throws {
     let fixture = try makeAppBrewFixture("retention-rescan-check-status")
     defer { try? FileManager.default.removeItem(at: fixture.root) }

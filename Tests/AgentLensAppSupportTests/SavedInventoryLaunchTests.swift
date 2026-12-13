@@ -77,6 +77,7 @@ private enum SavedInventoryLaunchTimeout: Error {
     case cacheNotPublished
     case documentNotReplaced
     case writerNeverEntered
+    case markerNeverSet
 }
 
 private final class RetryOnceRegistry: @unchecked Sendable {
@@ -581,4 +582,157 @@ private final class SavedReadReferenceTimeCounter: @unchecked Sendable {
     #expect(finalDocument.installedRegistryIDs == ["codex-id"])
     #expect(viewModel.snapshot?.entries.map(\.registryID) == ["codex-id"])
     #expect(viewModel.savedInventory == nil)
+}
+
+/// One bit a test task records, so whether that task has started (or returned) is observable
+/// without polling the model itself.
+private final class LaunchProgressMarker: @unchecked Sendable {
+    private let lock = NSLock()
+    private var marked = false
+
+    func mark() {
+        lock.lock()
+        marked = true
+        lock.unlock()
+    }
+
+    var isMarked: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return marked
+    }
+}
+
+private func waitForMarker(
+    _ marker: LaunchProgressMarker,
+    timeout: TimeInterval = 5
+) async throws {
+    let deadline = Date().addingTimeInterval(timeout)
+    while !marker.isMarked {
+        guard Date() < deadline else { throw SavedInventoryLaunchTimeout.markerNeverSet }
+        try await Task.sleep(nanoseconds: 2_000_000)
+    }
+}
+
+@MainActor
+@Test func reopenWhileACancelledStartupDrainsWaitsThenRunsOneLiveScan() async throws {
+    let root = try appSupportScratchRoot("saved-launch-cancelled-reopen")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let bin = root.appendingPathComponent("bin", isDirectory: true)
+    try writeFixtureExecutable(bin.appendingPathComponent("codex"))
+    let rows = [RegistryRow(id: "codex-id", displayName: "Codex", executableName: "codex")]
+    let seedSnapshot = try await savedLaunchService(
+        root: root, registryRows: rows, pathEntries: [bin.path]
+    ).localSnapshot()
+    let store = savedLaunchStore(root)
+    try await seedSavedInventory(in: store, from: seedSnapshot)
+
+    let scanner = GatedScanner()
+    let service = savedLaunchService(
+        root: root,
+        registryRows: rows,
+        pathEntries: [bin.path],
+        scanner: scanner,
+        clock: fixedClock(savedLaunchFreshObservation)
+    )
+    let viewModel = InventoryViewModel(service: service, savedInventoryStore: store)
+    let launch = Task { await viewModel.launch() }
+    defer { scanner.releaseFirstCall() }
+    try await scanner.waitForFirstCall()
+    try await waitForSavedInventory(in: viewModel, namesResolved: true)
+
+    // A status-enabled window closes during the initial scan: its SwiftUI `.task` is cancelled
+    // while the bounded tool scan is still draining.
+    launch.cancel()
+    try await awaitMainActorHeartbeat(MainActorHeartbeat())
+    #expect(viewModel.isBusy)
+    #expect(viewModel.phase == .loadingLocal)
+    #expect(scanner.invocationCount == 1)
+
+    // The quick reopen is still interested in the initial inventory. It must wait for the previous
+    // owner's cleanup instead of returning half-launched, and it must not start a second live scan
+    // behind the draining one.
+    let reopenStarted = LaunchProgressMarker()
+    let reopenReturned = LaunchProgressMarker()
+    let reopen = Task {
+        reopenStarted.mark()
+        await viewModel.launch()
+        reopenReturned.mark()
+    }
+    try await waitForMarker(reopenStarted)
+    try await awaitMainActorHeartbeat(MainActorHeartbeat())
+    #expect(!reopenReturned.isMarked)
+    #expect(scanner.invocationCount == 1)
+    #expect(viewModel.isBusy)
+
+    // Releasing the abandoned scan lets the old owner settle idle; the waiting reopen then runs
+    // exactly one initial scan of its own and publishes those facts.
+    scanner.releaseFirstCall()
+    await launch.value
+    await reopen.value
+
+    #expect(reopenReturned.isMarked)
+    #expect(scanner.invocationCount == 2)
+    #expect(viewModel.phase == .ready)
+    #expect(viewModel.snapshot?.entries.map(\.registryID) == ["codex-id"])
+    #expect(viewModel.savedInventory == nil)
+    #expect(!viewModel.isBusy)
+    _ = try await waitForSavedDocument(in: store, observedAt: savedLaunchFreshObservation)
+}
+
+@MainActor
+@Test func reopenCancelledWhileWaitingForTheDrainingStartupStartsNoScan() async throws {
+    let root = try appSupportScratchRoot("saved-launch-cancelled-reopen-cancel")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let bin = root.appendingPathComponent("bin", isDirectory: true)
+    try writeFixtureExecutable(bin.appendingPathComponent("codex"))
+    let rows = [RegistryRow(id: "codex-id", displayName: "Codex", executableName: "codex")]
+    let seedSnapshot = try await savedLaunchService(
+        root: root, registryRows: rows, pathEntries: [bin.path]
+    ).localSnapshot()
+    let store = savedLaunchStore(root)
+    try await seedSavedInventory(in: store, from: seedSnapshot)
+
+    let scanner = GatedScanner()
+    let service = savedLaunchService(
+        root: root,
+        registryRows: rows,
+        pathEntries: [bin.path],
+        scanner: scanner,
+        clock: fixedClock(savedLaunchFreshObservation)
+    )
+    let viewModel = InventoryViewModel(service: service, savedInventoryStore: store)
+    let launch = Task { await viewModel.launch() }
+    defer { scanner.releaseFirstCall() }
+    try await scanner.waitForFirstCall()
+    try await waitForSavedInventory(in: viewModel, namesResolved: true)
+    launch.cancel()
+    try await awaitMainActorHeartbeat(MainActorHeartbeat())
+    #expect(viewModel.isBusy)
+
+    // The reopened window is closed again before the previous owner settles, so its own `.task` is
+    // cancelled too. It still waits for the drain, then starts nothing.
+    let reopenStarted = LaunchProgressMarker()
+    let reopen = Task {
+        reopenStarted.mark()
+        await viewModel.launch()
+    }
+    try await waitForMarker(reopenStarted)
+    try await awaitMainActorHeartbeat(MainActorHeartbeat())
+    reopen.cancel()
+    try await awaitMainActorHeartbeat(MainActorHeartbeat())
+
+    scanner.releaseFirstCall()
+    await launch.value
+    await reopen.value
+
+    // The abandoned startup settled fact-free and no cancelled reopen started a scan of its own.
+    #expect(scanner.invocationCount == 1)
+    #expect(viewModel.phase == .idle)
+    #expect(viewModel.snapshot == nil)
+    #expect(viewModel.savedInventory?.observedAt == savedLaunchOldObservation)
+    #expect(viewModel.savedInventoryDisplayNames == ["Codex"])
+    #expect(!viewModel.isBusy)
+    let unchanged = try #require(await store.read())
+    #expect(unchanged.observedAt == savedLaunchOldObservation)
 }

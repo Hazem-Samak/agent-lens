@@ -17,6 +17,9 @@
 // longer current publishes nothing. Cancellation follows ownership: a caller whose task is
 // cancelled (the window's `.task` going away) cancels the pipeline it opened, waits for that
 // pipeline's bounded cleanup, and publishes neither a partial snapshot nor a cancellation error.
+// A window that reopens while that cleanup still drains joins the same settlement, then runs one
+// initial launch if the slot settled fact-free. A last-check line is rendered from the check's own
+// in-memory observation, never from the live snapshot, and is never persisted.
 //
 // Every production process receives `ShellEnvironment.raw` from the service. Nothing here reads
 // `ProcessInfo` PATH or `$SHELL`, holds a login shell, or persists/logs a captured value.
@@ -47,9 +50,21 @@ public struct InventoryUpdateCheckObservation: Equatable, Sendable {
     public let finishedAt: Date
     public let outcome: InventoryUpdateCheckOutcome
 
-    public init(finishedAt: Date, outcome: InventoryUpdateCheckOutcome) {
+    /// How much of the catalogue this check's own per-tool answers covered at the moment it
+    /// finished. It is captured WITH the check so later live facts — a local-only rescan that
+    /// clears every update answer, for example — can never rewrite what this check did or did not
+    /// establish. nil when the observation carries no coverage of its own (a failed check, or a
+    /// caller-constructed value).
+    public let coverage: UpdateAnswerCoverage?
+
+    public init(
+        finishedAt: Date,
+        outcome: InventoryUpdateCheckOutcome,
+        coverage: UpdateAnswerCoverage? = nil
+    ) {
         self.finishedAt = finishedAt
         self.outcome = outcome
+        self.coverage = coverage
     }
 }
 
@@ -495,6 +510,13 @@ public final class InventoryViewModel {
     /// action observes the slot synchronously.
     private var activePipeline: Task<Void, Never>?
     @ObservationIgnored private var activePipelineOwner: PipelineOwner?
+    /// The task that releases the scan pipeline's slot and settles its phase. The owning caller
+    /// joins it, and so can a window that reopens while a cancelled initial launch is still
+    /// draining — the only way to observe that settlement without polling.
+    @ObservationIgnored private var activePipelineSettlement: Task<Void, Never>?
+    /// Whether the pipeline holding the slot was opened by `launch()`. Recorded before the
+    /// settlement so a reopened window can tell an interrupted startup apart from other work.
+    @ObservationIgnored private var activePipelineIsInitialLaunch = false
     @ObservationIgnored private var savedInventoryReadTask: Task<Void, Never>?
     @ObservationIgnored private var savedInventoryReadGeneration: UInt64 = 0
     @ObservationIgnored private var savedInventoryReadStarted = false
@@ -711,10 +733,12 @@ public final class InventoryViewModel {
         let date = observation.finishedAt.formatted(date: .abbreviated, time: .shortened)
         switch observation.outcome {
         case .completed:
-            // A check that could not answer for an installed tool did not establish that
-            // everything is current. The per-tool unknown reasons stay on the snapshot; this
-            // line says so instead of reporting an unqualified success.
-            if let coverage = snapshot?.updateAnswerCoverage, coverage == .incomplete {
+            // The check's OWN captured coverage decides the wording. A check that could not answer
+            // for an installed tool did not establish that everything is current, and its per-tool
+            // unknown reasons stay on the snapshot. Reading coverage from the observation (never
+            // from the current snapshot) keeps this line honest after a later local-only refresh
+            // replaces the live facts.
+            if observation.coverage == .incomplete {
                 return "Last check incomplete: \(date)"
             }
             return "Last check: \(date)"
@@ -861,8 +885,24 @@ public final class InventoryViewModel {
     /// fact-free state (`idle`): a repeat launch — the window re-appearing, a second `.task` on the
     /// same window — performs no second scan and publishes nothing, and a launch while an action is
     /// running coalesces. Recovering a stale or failed inventory is the explicit `rescan()`.
+    ///
+    /// The exception is a window that reopens while a CANCELLED initial launch still drains (its
+    /// previous window's `.task` was cancelled during the scan). That reopen is still interested in
+    /// the initial inventory, so it waits for the previous owner's cleanup and then runs one
+    /// initial launch if the cleanup settled fact-free. A launch that arrives while a
+    /// non-cancelled action owns the pipeline keeps returning immediately, as before.
     public func launch() async {
-        guard phase == .idle else { return }
+        guard phase != .idle else {
+            await run(isInitialLaunch: true, isRescan: false, updateMode: nil)
+            return
+        }
+        guard activePipelineIsInitialLaunch,
+              let pipeline = activePipeline,
+              pipeline.isCancelled,
+              let settlement = activePipelineSettlement
+        else { return }
+        await settlement.value
+        guard !Task.isCancelled, phase == .idle else { return }
         await run(isInitialLaunch: true, isRescan: false, updateMode: nil)
     }
 
@@ -1780,6 +1820,23 @@ public final class InventoryViewModel {
         }
         activePipeline = pipeline
         activePipelineOwner = owner
+        activePipelineIsInitialLaunch = isInitialLaunch
+        // Releasing the slot and settling the phase happens in its own task, not on the caller's:
+        // the caller joins it (a cancelled caller must still be able to reach the cleanup), and a
+        // window reopening during a cancelled startup can join exactly this settlement too. The
+        // task is unstructured, so the caller's cancellation never abandons the cleanup it owes.
+        let settlement = Task { @MainActor [weak self] in
+            await pipeline.value
+            guard let self else { return }
+            self.settleRun(
+                generation: generation,
+                pipeline: pipeline,
+                isInitialLaunch: isInitialLaunch,
+                updateMode: updateMode,
+                owner: owner
+            )
+        }
+        activePipelineSettlement = settlement
         // The cancellation handler forwards THIS caller's cancellation to the pipeline it opened.
         // It runs synchronously on the cancelling thread and touches no actor state — `Task.cancel()`
         // is thread-safe and the pipeline observes it at its next suspension — so no isolated state
@@ -1791,19 +1848,32 @@ public final class InventoryViewModel {
         // there is no error to absorb and none to rethrow, and a cancelled caller simply holds its
         // own cancellation from the task that was cancelled.
         await withTaskCancellationHandler {
-            await pipeline.value
+            await settlement.value
         } onCancel: {
             pipeline.cancel()
         }
+    }
+
+    /// Releases one settled scan pipeline's slot and settles the visible phase. Runs on the
+    /// main actor from the pipeline's own settlement task, so its state changes are one synchronous
+    /// step and a waiter that observes a non-idle phase always has a settlement left to join.
+    private func settleRun(
+        generation: UInt64,
+        pipeline: Task<Void, Never>,
+        isInitialLaunch: Bool,
+        updateMode: UpdateProbeMode?,
+        owner: PipelineOwner
+    ) {
         // The pipeline's own cancellation state is authoritative: it is set whether this
         // caller's task was cancelled (the window's `.task` went away) or the pipeline was
-        // cancelled explicitly through `cancel()`. Reading only the caller's flag would leave
-        // an explicitly cancelled action stuck in a loading phase.
-        let cancelled = pipeline.isCancelled || Task.isCancelled
+        // cancelled explicitly through `cancel()`.
+        let cancelled = pipeline.isCancelled
         // Only the owning action clears the slot; a superseded action cannot release a newer one.
         if generation == self.generation {
             activePipeline = nil
             activePipelineOwner = nil
+            activePipelineSettlement = nil
+            activePipelineIsInitialLaunch = false
             if updateMode != nil { isUpdateCheckInProgress = false }
         }
 
@@ -1866,7 +1936,13 @@ public final class InventoryViewModel {
         guard let pipeline = activePipeline else { return }
         if phase == .verifyingOwnership { isCancelling = true }
         pipeline.cancel()
-        await pipeline.value
+        // A scan opened by `run` settles (and frees the slot) in its settlement task; an ownership
+        // verification has none and is joined directly.
+        if let settlement = activePipelineSettlement {
+            await settlement.value
+        } else {
+            await pipeline.value
+        }
     }
 
     /// Voids one action's identity. A pipeline that already observed the cancellation publishes
@@ -1934,9 +2010,12 @@ public final class InventoryViewModel {
         // A neutral probe outcome is not a failure: M6 reports per-tool typed reasons, and those
         // reasons are exactly what the window must keep showing.
         self.publish(probed, updateFailure: nil)
+        // The just-published probe snapshot is this check's own basis, so its coverage is captured
+        // here rather than re-read from whatever the live snapshot says later.
         self.lastUpdateCheckObservation = InventoryUpdateCheckObservation(
             finishedAt: service.clock(),
-            outcome: .completed
+            outcome: .completed,
+            coverage: self.snapshot?.updateAnswerCoverage
         )
         self.phase = .ready
     }
@@ -2047,21 +2126,10 @@ public final class InventoryViewModel {
 
     /// Keeps the last useful local diagnostics after a fresh environment capture cannot be
     /// rescanned, while dropping update and ownership observations that depended on the old
-    /// session environment.
+    /// session environment. The fact surgery is exactly the update-clearing surgery, so it is
+    /// shared rather than duplicated.
     private func disarmEnvironmentBoundEvidence() {
-        guard let snapshot else { return }
-        self.snapshot = InventorySnapshot(
-            entries: snapshot.entries.map {
-                InventoryEntry(
-                    definition: $0.definition,
-                    diagnostic: $0.diagnostic,
-                    update: nil,
-                    ownership: nil
-                )
-            },
-            isDegradedEnvironment: snapshot.isDegradedEnvironment
-        )
-        reconcileSelection()
+        publishClearedUpdates()
     }
 
     /// Publishes one verification result into exactly its own registry entry. Update results and
