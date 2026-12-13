@@ -1,8 +1,6 @@
 # M12 hand-off — safe stop point (2026-11-13)
 
-> **Current milestone status — 2026-12-11:** M16 is technically accepted on
-> `codex/m16-retention`. Pull request #7 is open against `main` and is not merged. Delivery
-> to `main` and any release remain a separate owner decision. Its
+> **M16 delivered — 2026-12-13:** [PR #7](https://github.com/Hazem-Samak/agent-lens/pull/7) merged into `main` on 2026-12-13 at `d467d33` (head `3bdc112`). Hosted [CI](https://github.com/Hazem-Samak/agent-lens/actions/runs/49099871354) passed on that merge. No release was authorized. The 300 ms draw target was missed. The
 > [acceptance record](walkthroughs/M16-acceptance.md) covers saved inventory, the menu-bar
 > item, activation refresh, and opt-in periodic checks.
 > The next product milestone is M17, the bundled CLI and optional Terminal link.
