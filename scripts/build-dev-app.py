@@ -301,6 +301,8 @@ def interpret_resource_accessor(
             "relative_bundle_path": f"Contents/Resources/{bundle_filename}",
         }
 
+    if native is None:  # established by the family checks above; refused rather than assumed
+        raise AccessorInterpretationError("unsupported compiled accessor shape")
     main_filename, build_path_literal = native
     bundle_filename = _validated_bundle_filename(main_filename, "native mainPath component")
     if not build_path_literal.startswith("/"):
@@ -435,6 +437,28 @@ def main():
         sys.stderr.write(f"build-dev-app: error: discovered bin-path does not exist: {bin_path}\n")
         sys.exit(1)
 
+    # 1b. Build the existing agent-lens product into the SAME scratch tree and configuration, so
+    # the packaged CLI is the real product binary rather than a separate or stale artefact. The
+    # SwiftPM bin path is per configuration (not per product), so the discovered path is reused.
+    cli_build_cmd = [
+        "swift", "build",
+        "--product", "agent-lens",
+        "--configuration", config,
+        "--scratch-path", str(spm_scratch)
+    ]
+    sys.stderr.write(f"build-dev-app: building agent-lens with SwiftPM ({config})...\n")
+    cli_build_proc = subprocess.run(
+        cli_build_cmd, cwd=repo_root, env=child_env, stdout=sys.stderr, stderr=sys.stderr
+    )
+    if cli_build_proc.returncode != 0:
+        sys.stderr.write(f"build-dev-app: error: swift build (agent-lens) exited with {cli_build_proc.returncode}\n")
+        sys.exit(cli_build_proc.returncode)
+
+    cli_src = bin_path / "agent-lens"
+    if not cli_src.is_file():
+        sys.stderr.write(f"build-dev-app: error: agent-lens product {cli_src} not found\n")
+        sys.exit(1)
+
     # 3. Find generated compiled resource bundle accessor under this build root
     # Restrict discovery to AgentLensCore target in CURRENT configuration within this exact build root.
     accessor_candidates = []
@@ -503,6 +527,18 @@ def main():
     shutil.copy2(executable_src, executable_dst)
     executable_dst.chmod(0o755)
 
+    # The real CLI ships as a REGULAR executable beside the app executable (M17). It is copied,
+    # never symlinked, so the packaged product is self-contained and survives relocation intact.
+    # `Bundle.main` is NOT what makes the CLI find this app: Foundation derives the main bundle
+    # from the invoked path, so a CLI reached through an external symlink sees the link's own
+    # directory (no metadata, and the generated resource accessor's build-path fallback). AgentLens
+    # therefore recognises a packaged CLI from its physically resolved executable location
+    # (`<app>.app/Contents/MacOS/<name>`) and reads that app's declaration directly; the copy
+    # guarantees the payload is present at that location.
+    cli_dst = macos_dir / "agent-lens"
+    shutil.copy2(cli_src, cli_dst)
+    cli_dst.chmod(0o755)
+
     dest_bundle_path = resources_dir / bundle_filename
     shutil.copytree(built_bundle_path, dest_bundle_path, symlinks=False)
 
@@ -546,6 +582,27 @@ def main():
     if not executable_dst.is_file() or not os.access(executable_dst, os.X_OK):
         sys.stderr.write("build-dev-app: error: destination executable is missing or not executable\n")
         sys.exit(1)
+    # The packaged CLI must be a REGULAR executable that survived packaging intact. Every probe is
+    # wrapped so an unreadable destination is a refusal, never an exception traceback.
+    cli_is_regular_executable = False
+    try:
+        cli_is_regular_executable = (
+            not os.path.islink(str(cli_dst))
+            and cli_dst.is_file()
+            and os.access(str(cli_dst), os.X_OK)
+        )
+    except OSError:
+        cli_is_regular_executable = False
+    if not cli_is_regular_executable:
+        sys.stderr.write("build-dev-app: error: packaged agent-lens CLI is missing, not a regular file, or not executable\n")
+        sys.exit(1)
+    try:
+        cli_sizes_match = cli_dst.stat().st_size == cli_src.stat().st_size
+    except OSError:
+        cli_sizes_match = False
+    if not cli_sizes_match:
+        sys.stderr.write("build-dev-app: error: packaged agent-lens CLI does not match the built product\n")
+        sys.exit(1)
     if not dest_plist.is_file():
         sys.stderr.write("build-dev-app: error: destination Info.plist is missing\n")
         sys.exit(1)
@@ -570,6 +627,24 @@ def main():
     preflight_output = preflight_proc.stdout.strip()
     if not re.match(r"^bundle-preflight: ok registry_count=\d+ registry_ids=.+$", preflight_output):
         sys.stderr.write(f"build-dev-app: error: unexpected preflight output: {preflight_output}\n")
+        sys.exit(1)
+
+    # 8. Fail-closed smoke run of the packaged CLI. The no-argument form prints usage and exits 0
+    # without touching the login shell, the registry or any manager, so it proves only that the
+    # packaged executable runs from inside the app. Registry reads are proven by the packaging
+    # tests, which isolate cwd, home and PATH.
+    cli_smoke_proc = subprocess.run(
+        [str(cli_dst)],
+        cwd=scratch_root,
+        env=child_env,
+        capture_output=True,
+        text=True,
+        timeout=30
+    )
+    if cli_smoke_proc.returncode != 0 or not cli_smoke_proc.stdout.strip():
+        sys.stderr.write(
+            f"build-dev-app: error: packaged agent-lens CLI smoke run failed ({cli_smoke_proc.returncode}): {cli_smoke_proc.stderr}\n"
+        )
         sys.exit(1)
 
     print(str(app_dir.resolve()))

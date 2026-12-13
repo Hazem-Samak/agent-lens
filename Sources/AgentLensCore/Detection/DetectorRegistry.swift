@@ -440,6 +440,12 @@ internal enum AppRegistryResourceError: Error, Equatable, Sendable, CustomString
     case resourceNotReadable(String)
     /// Injected test context is incomplete: an argument was supplied without its companion.
     case missingInjectedContext(String)
+    /// The `.app` that physically contains this executable has unreadable or malformed metadata.
+    case appMetadataUnreadable(String)
+    /// A packaged executable's app declares no registry resource markers at all.
+    case packagedDeclarationMissing
+    /// A packaged CLI's app declares a primary executable that cannot be the app it sits in.
+    case invalidPrimaryExecutable(reason: String)
 
     var description: String {
         switch self {
@@ -461,6 +467,12 @@ internal enum AppRegistryResourceError: Error, Equatable, Sendable, CustomString
             return "app registry resource: registry file is not readable: \(reason)"
         case .missingInjectedContext(let name):
             return "app registry resource: injected context is missing '\(name)'"
+        case .appMetadataUnreadable(let reason):
+            return "app registry resource: app metadata is unreadable: \(reason)"
+        case .packagedDeclarationMissing:
+            return "app registry resource: packaged app declares no registry bundle markers"
+        case .invalidPrimaryExecutable(let reason):
+            return "app registry resource: app metadata has an invalid primary executable: \(reason)"
         }
     }
 }
@@ -666,6 +678,195 @@ internal enum AppRegistryResourceLocator {
     }
 }
 
+/// The `.app` that physically contains the running executable (M17-A).
+///
+/// A bundled executable always execs from `<Name>.app/Contents/MacOS/<executable>`. That physical
+/// location — never `argv[0]`, the working directory, `PATH` or the directory a link was invoked
+/// from — is the only evidence used here.
+///
+/// `Bundle.main` is deliberately NOT the source of this decision. Foundation derives the main
+/// bundle from the INVOKED path, so a CLI reached through an external symlink reports the link's
+/// own directory as its main bundle: an empty metadata dictionary, the “markers absent” branch and
+/// the generated `Bundle.module` accessor. That accessor then either finds a payload outside this
+/// app (a debug override, or the class's own build-tree resource directory) or traps in
+/// `fatalError`, so the packaged CLI must never depend on it. `proc_pidpath` reports the kernel's
+/// resolved executable — unaffected by an invoked symlink or a rewritten `argv[0]` — and
+/// `_NSGetExecutablePath` is the fallback, whose links are resolved explicitly afterwards.
+///
+/// Of everything in `Contents/MacOS`, only the product literally named `agent-lens` is the packaged
+/// CLI (`isBundledProduct`); the app's own executable and every other name keep the historical
+/// `Bundle.main` path.
+internal enum PackagedCLILocation {
+
+    /// A real executable inside `<appURL>/Contents/MacOS/<executableName>`.
+    struct Layout: Equatable {
+        let appURL: URL
+        let executableName: String
+    }
+
+    /// The process's real executable. Symbolic links in the path are NOT yet resolved here.
+    static func realExecutableURL() -> URL? {
+        if let resolved = pidExecutablePath() {
+            return URL(fileURLWithPath: resolved)
+        }
+        guard let invoked = invokedExecutablePath() else { return nil }
+        return URL(fileURLWithPath: invoked)
+    }
+
+    /// The kernel's resolved executable path (`proc_pidpath`).
+    ///
+    /// The buffer is `PROC_PIDPATHINFO_MAXSIZE` (4 × `PATH_MAX`), the documented size. Success is
+    /// judged from the buffer itself so neither the length-returning nor the 0-returning reading
+    /// of the call can turn a real path into a refusal or a silent fallback.
+    private static func pidExecutablePath() -> String? {
+        var buffer = [CChar](repeating: 0, count: 4096)
+        let status = proc_pidpath(getpid(), &buffer, UInt32(buffer.count))
+        guard status > 0 else { return nil }
+        guard let path = nullTerminatedString(buffer) else { return nil }
+        guard path.hasPrefix("/") else { return nil }
+        return path
+    }
+
+    /// The invoked executable path (`_NSGetExecutablePath`), grown until it fits.
+    private static func invokedExecutablePath() -> String? {
+        var size = UInt32(1024)
+        for _ in 0..<4 {
+            var buffer = [CChar](repeating: 0, count: Int(size))
+            var required = size
+            if _NSGetExecutablePath(&buffer, &required) == 0 {
+                guard let path = nullTerminatedString(buffer) else { return nil }
+                return path.hasPrefix("/") ? path : nil
+            }
+            size = max(required, size * 2)
+        }
+        return nil
+    }
+
+    /// The C string a filled buffer holds, up to its first NUL byte.
+    private static func nullTerminatedString(_ buffer: [CChar]) -> String? {
+        guard let terminator = buffer.firstIndex(of: 0) else { return nil }
+        let bytes = buffer[..<terminator].map { UInt8(bitPattern: $0) }
+        return String(decoding: bytes, as: UTF8.self)
+    }
+
+    /// The running process's executable, or a refusal.
+    ///
+    /// A failed lookup is never a reason to fall through to `Bundle.main`: that would hand a
+    /// packaged process exactly the invoked-path metadata this type exists to avoid.
+    static func currentExecutableURL() throws -> URL {
+        guard let url = realExecutableURL() else {
+            throw AppRegistryResourceError.appMetadataUnreadable(
+                "the running executable could not be located"
+            )
+        }
+        return url
+    }
+
+    /// The enclosing app layout, or `nil` when the executable is not inside an app bundle.
+    ///
+    /// Pure: it resolves the supplied executable's symlinks and inspects path components only, so
+    /// a plain `.build/debug/agent-lens`, a test bundle and any non-bundled layout return `nil`
+    /// and keep the historical behavior. The `.app` suffix is matched case-insensitively because
+    /// a renamed app is still the same app: `My Lens.APP` must not become a fallback.
+    static func layout(forRealExecutable executable: URL?) -> Layout? {
+        guard let executable else { return nil }
+        let resolved = executable.resolvingSymlinksInPath().standardizedFileURL
+        let executableName = resolved.lastPathComponent
+        guard !executableName.isEmpty else { return nil }
+        let macosDirectory = resolved.deletingLastPathComponent()
+        guard macosDirectory.lastPathComponent == "MacOS" else { return nil }
+        let contentsDirectory = macosDirectory.deletingLastPathComponent()
+        guard contentsDirectory.lastPathComponent == "Contents" else { return nil }
+        let appURL = contentsDirectory.deletingLastPathComponent().standardizedFileURL
+        let appName = appURL.lastPathComponent
+        guard appName.count > 4, appName.lowercased().hasSuffix(".app") else { return nil }
+        return Layout(appURL: appURL, executableName: executableName)
+    }
+
+    /// The enclosing app's own `Contents/Info.plist` dictionary.
+    ///
+    /// Read from the resolved app location rather than `Bundle.main` for the reason above. The
+    /// plist path itself is checked with `lstat` BEFORE any read: the security question is what
+    /// that path is, not what it points at, so a symbolic link or any special file is refused
+    /// instead of being followed to metadata elsewhere. A missing, unreadable, malformed or
+    /// non-dictionary plist is likewise a refusal — never a build-time substitute.
+    static func appMetadata(for layout: Layout) throws -> [String: Any] {
+        let plistURL = layout.appURL
+            .appendingPathComponent("Contents", isDirectory: true)
+            .appendingPathComponent("Info.plist", isDirectory: false)
+        var entry = stat()
+        guard lstat(plistURL.path, &entry) == 0 else {
+            throw AppRegistryResourceError.appMetadataUnreadable("Info.plist is missing")
+        }
+        guard (entry.st_mode & S_IFMT) == S_IFREG else {
+            throw AppRegistryResourceError.appMetadataUnreadable("Info.plist is not a regular file")
+        }
+        let data: Data
+        do {
+            data = try Data(contentsOf: plistURL)
+        } catch {
+            throw AppRegistryResourceError.appMetadataUnreadable("Info.plist is not readable")
+        }
+        let propertyList: Any
+        do {
+            propertyList = try PropertyListSerialization.propertyList(
+                from: data, options: [], format: nil
+            )
+        } catch {
+            throw AppRegistryResourceError.appMetadataUnreadable("Info.plist is not a property list")
+        }
+        guard let info = propertyList as? [String: Any] else {
+            throw AppRegistryResourceError.appMetadataUnreadable("Info.plist is not a dictionary")
+        }
+        return info
+    }
+
+    /// The ONE executable that takes the packaged branch: the product's literal file name.
+    ///
+    /// Nothing mutable participates — not `CFBundleExecutable` (which can claim anything), not
+    /// `Bundle.main` (which an invoked link moves), not `argv[0]`, the cwd or `PATH` — so rewritten
+    /// metadata cannot promote the CLI into the app's own branch. Case-insensitive because names
+    /// differing only in case are one physical file on the volumes macOS uses by default.
+    static let bundledProductExecutableName = "agent-lens"
+
+    /// The app's own executable, the fixed project contract the packaged-CLI branch validates.
+    static let primaryAppExecutableName = "AgentLensApp"
+
+    /// Whether this physical executable is the bundled product rather than the app itself.
+    static func isBundledProduct(_ layout: Layout) -> Bool {
+        sameExecutableName(layout.executableName, bundledProductExecutableName)
+    }
+
+    /// The app's primary-executable declaration, checked on the packaged-CLI branch only.
+    ///
+    /// The project's contract is exactly `AgentLensApp`. Metadata that omits the key, carries a
+    /// non-string or declares anything else cannot describe the app the CLI really sits in and is
+    /// refused rather than ignored.
+    static func validatePrimaryExecutable(_ metadata: [String: Any]) throws {
+        guard let declared = metadata["CFBundleExecutable"] else {
+            throw AppRegistryResourceError.invalidPrimaryExecutable(
+                reason: "CFBundleExecutable is missing"
+            )
+        }
+        guard let name = declared as? String, !name.isEmpty else {
+            throw AppRegistryResourceError.invalidPrimaryExecutable(
+                reason: "CFBundleExecutable must be a non-empty string"
+            )
+        }
+        guard name == primaryAppExecutableName else {
+            throw AppRegistryResourceError.invalidPrimaryExecutable(
+                reason: "CFBundleExecutable must be '\(primaryAppExecutableName)'"
+            )
+        }
+    }
+
+    /// Executable-name equality. macOS volumes are case-insensitive by default, so two names
+    /// that differ only in case are the same physical file.
+    static func sameExecutableName(_ lhs: String, _ rhs: String) -> Bool {
+        lhs.caseInsensitiveCompare(rhs) == .orderedSame
+    }
+}
+
 public enum DetectorRegistry {
 
     public static let supportedSchemaVersion = 2
@@ -695,8 +896,17 @@ public enum DetectorRegistry {
     /// valid declaration naming a different bundle cannot redirect which payload Core reads.
     /// `Bundle.module` is never consulted on that branch, so a generated accessor's compile-time
     /// build-path fallback cannot mask a missing or wrong in-app resource. When BOTH keys are
-    /// absent (CLI, tests, a plain build tree) the historical lazy `Bundle.module` path is used,
-    /// unchanged.
+    /// absent (a plain build tree, an unbundled CLI, tests) the historical lazy `Bundle.module`
+    /// path is used, unchanged.
+    ///
+    /// The bundled product (M17-A). Only the executable literally named `agent-lens`, whose REAL
+    /// location is `<Name>.app/Contents/MacOS/agent-lens` (`.app` matched in any case), takes the
+    /// packaged branch — never because of `CFBundleExecutable`, `Bundle.main`, argv, cwd or PATH.
+    /// That product must use the app's declaration and has NO `Bundle.module` fallback: missing,
+    /// symlinked or malformed app metadata is a refusal, even when it is reached through a symlink
+    /// elsewhere, and even when a debug resource override names a real build product. Every other
+    /// executable — the app itself above all — keeps the whole historical behavior above and gains
+    /// no plist read.
     public static func loadDefault() throws -> [DetectorDefinition] {
         let data = try loadDefaultRegistryData()
         return try validate(data: data)
@@ -715,43 +925,16 @@ public enum DetectorRegistry {
         mainResourceURL: URL? = nil,
         lazyFallback: () throws -> Data = agentLensCoreBundledRegistryData
     ) throws -> Data {
-        // Resolution rule: a SUPPLIED metadata dictionary is never discarded. `nil` for every
-        // injected argument means "use the process's main bundle" (the production call). If any
-        // argument is supplied, the supplied values are used as-is and a missing app URL is a
-        // refusal — never a silent substitution of process metadata, which could hide a marker
-        // present in the supplied dictionary and reach the fallback.
-        let info: [String: Any]
-        let appURL: URL
-        let resourceRoot: URL?
-        let nothingSupplied = infoDictionary == nil && mainBundleURL == nil && mainResourceURL == nil
-        if nothingSupplied {
-            let bundle = Bundle.main
-            info = bundle.infoDictionary ?? [:]
-            appURL = bundle.bundleURL
-            resourceRoot = bundle.resourceURL
-        } else {
-            guard let suppliedInfo = infoDictionary else {
-                throw AppRegistryResourceError.missingInjectedContext("infoDictionary")
-            }
-            info = suppliedInfo
-            if let suppliedURL = mainBundleURL {
-                appURL = suppliedURL
-            } else if AppRegistryResourceLocator.declaresMarkers(in: suppliedInfo) {
-                // A marker-present dictionary with no app URL cannot be resolved against the
-                // process's own bundle: that would silently substitute unrelated metadata.
-                throw AppRegistryResourceError.missingInjectedContext("mainBundleURL")
-            } else {
-                // No markers and no URL: unreachable for locating (the locator reports `.absent`
-                // before touching the URL), so any placeholder is never read.
-                appURL = URL(fileURLWithPath: "/", isDirectory: true)
-            }
-            resourceRoot = mainResourceURL
-        }
+        let context = try resolveMetadataContext(
+            infoDictionary: infoDictionary,
+            mainBundleURL: mainBundleURL,
+            mainResourceURL: mainResourceURL
+        )
 
         switch try AppRegistryResourceLocator.locate(
-            infoDictionary: info,
-            appBundleURL: appURL,
-            appResourceURL: resourceRoot
+            infoDictionary: context.info,
+            appBundleURL: context.app,
+            appResourceURL: context.resource
         ) {
         case .declared:
             // The declaration is valid and physically sane, but it does NOT choose Core's
@@ -759,8 +942,8 @@ public enum DetectorRegistry {
             // declaration pointing elsewhere must still load the real Core data, so the frozen
             // preflight's own guarded-vs-loaded comparison can report its existing mismatch.
             let compiled = try AppRegistryResourceLocator.locateCompiledBundle(
-                appBundleURL: appURL,
-                appResourceURL: resourceRoot
+                appBundleURL: context.app,
+                appResourceURL: context.resource
             )
             return try Data(contentsOf: compiled)
         case .absent:
@@ -769,6 +952,75 @@ public enum DetectorRegistry {
             // `Bundle.module` (no generated build-path fallback, no eager lookup).
             return try lazyFallback()
         }
+    }
+
+    /// The metadata, app location and resource root the locator runs against.
+    ///
+    /// Resolution rule: a SUPPLIED metadata dictionary is never discarded. `nil` for every
+    /// injected argument means "use the process's own layout" (the production call). If any
+    /// argument is supplied, the supplied values are used as-is and a missing app URL is a
+    /// refusal — never a silent substitution of process metadata, which could hide a marker
+    /// present in the supplied dictionary and reach the fallback.
+    private static func resolveMetadataContext(
+        infoDictionary: [String: Any]?,
+        mainBundleURL: URL?,
+        mainResourceURL: URL?
+    ) throws -> (info: [String: Any], app: URL, resource: URL?) {
+        let nothingSupplied = infoDictionary == nil && mainBundleURL == nil && mainResourceURL == nil
+        if nothingSupplied {
+            // M17-A: the bundled product `agent-lens` is identified by its REAL location first,
+            // so it reads the same app declaration whether it was exec'd directly, moved, or
+            // reached through a link anywhere. Every other process — the app itself, a plain
+            // build-tree CLI, a test — keeps `Bundle.main`, where the generated `Bundle.module`
+            // accessor is legitimate.
+            if let packaged = try packagedExecutableContext() {
+                return packaged
+            }
+            let bundle = Bundle.main
+            return (bundle.infoDictionary ?? [:], bundle.bundleURL, bundle.resourceURL)
+        }
+
+        guard let suppliedInfo = infoDictionary else {
+            throw AppRegistryResourceError.missingInjectedContext("infoDictionary")
+        }
+        if let suppliedURL = mainBundleURL {
+            return (suppliedInfo, suppliedURL, mainResourceURL)
+        }
+        if AppRegistryResourceLocator.declaresMarkers(in: suppliedInfo) {
+            // A marker-present dictionary with no app URL cannot be resolved against the
+            // process's own bundle: that would silently substitute unrelated metadata.
+            throw AppRegistryResourceError.missingInjectedContext("mainBundleURL")
+        }
+        // No markers and no URL: unreachable for locating (the locator reports `.absent` before
+        // touching the URL), so any placeholder is never read.
+        return (suppliedInfo, URL(fileURLWithPath: "/", isDirectory: true), mainResourceURL)
+    }
+
+    /// The enclosing app's declaration when this process is the packaged CLI, else `nil`.
+    ///
+    /// `nil` means "not inside an app bundle, or not the product `agent-lens`" — both keep the
+    /// historical behavior, and the app's own launch reads no plist here. The packaged CLI returns
+    /// the app's metadata and must declare the registry resource: there is no `Bundle.module`
+    /// fallback for it, not even through a link that lives in another directory or another app,
+    /// and not even when a debug override points at a real build product.
+    private static func packagedExecutableContext() throws -> (info: [String: Any], app: URL, resource: URL?)? {
+        guard let layout = PackagedCLILocation.layout(
+            forRealExecutable: try PackagedCLILocation.currentExecutableURL()
+        ) else {
+            return nil
+        }
+        // Decided from the physical file name alone, so the app's own launch is unchanged.
+        guard PackagedCLILocation.isBundledProduct(layout) else { return nil }
+        let metadata = try PackagedCLILocation.appMetadata(for: layout)
+        try PackagedCLILocation.validatePrimaryExecutable(metadata)
+        guard AppRegistryResourceLocator.declaresMarkers(in: metadata) else {
+            throw AppRegistryResourceError.packagedDeclarationMissing
+        }
+        return (
+            metadata,
+            layout.appURL,
+            layout.appURL.appendingPathComponent("Contents/Resources", isDirectory: true)
+        )
     }
 
     /// The legacy bundled lookup, unchanged in behavior and message. Reached only when the app

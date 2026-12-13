@@ -20,9 +20,59 @@ APP_PATH = None
 def load_build_dev_app_module():
     script_path = pathlib.Path(__file__).resolve().parent.parent.parent / "scripts" / "build-dev-app.py"
     spec = importlib.util.spec_from_file_location("build_dev_app", script_path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Unable to load the build-dev-app module from {script_path}")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def custom_two_detector_registry() -> dict:
+    """A valid, discriminating registry: exactly two entries in a non-default order."""
+    return {
+        "schemaVersion": 2,
+        "detectors": [
+            {
+                "id": "opencode",
+                "displayName": "OpenCode",
+                "executableName": "opencode",
+                "extraSearchRoots": ["~/.opencode/bin"],
+                "fixture": {"layout": "singleDirectory", "expectedSource": "standalone"},
+                "category": "aiAgent",
+                "packages": [],
+                "versionQuery": {"arguments": ["--version"], "stream": "stdout", "line": "first"},
+            },
+            {
+                "id": "codex",
+                "displayName": "Codex",
+                "executableName": "codex",
+                "extraSearchRoots": ["~/.local/bin"],
+                "fixture": {"layout": "npmGlobal", "expectedSource": "npm"},
+                "category": "aiAgent",
+                "packages": [],
+                "versionQuery": {"arguments": ["--version"], "stream": "stdout", "line": "first"},
+            },
+        ],
+    }
+
+
+def registry_file_in_bundle(bundle_dir: pathlib.Path) -> pathlib.Path:
+    """The DefaultDetectors.json in one resource bundle, in either generated layout."""
+    for candidate in [
+        bundle_dir / "Contents" / "Resources" / "DefaultDetectors.json",
+        bundle_dir / "DefaultDetectors.json",
+    ]:
+        if candidate.is_file():
+            return candidate
+    raise AssertionError(f"DefaultDetectors.json missing from resource bundle {bundle_dir}")
+
+
+def registry_file_in_app(app: pathlib.Path) -> pathlib.Path:
+    """The packaged DefaultDetectors.json the metadata points at."""
+    with open(app / "Contents" / "Info.plist", "rb") as fp:
+        plist = plistlib.load(fp)
+    return registry_file_in_bundle(app / plist["AgentLensCoreResourceBundlePath"])
+
 
 class DevAppBundlePackagingTests(unittest.TestCase):
 
@@ -122,7 +172,8 @@ class DevAppBundlePackagingTests(unittest.TestCase):
             bundled_resource_dir / "DefaultDetectors.json"
         ]
         detector_file = next((f for f in candidate_files if f.is_file()), None)
-        self.assertIsNotNone(detector_file, "DefaultDetectors.json missing from packaged resource bundle")
+        if detector_file is None:
+            self.fail("DefaultDetectors.json missing from packaged resource bundle")
 
         # Validate JSON content against expected registry schema
         with open(detector_file, "r", encoding="utf-8") as fp:
@@ -216,7 +267,8 @@ class DevAppBundlePackagingTests(unittest.TestCase):
             bundle_dir / "DefaultDetectors.json"
         ]
         detector_file = next((f for f in candidate_files if f.is_file()), None)
-        self.assertIsNotNone(detector_file)
+        if detector_file is None:
+            self.fail("DefaultDetectors.json missing from the relocated resource bundle")
 
         # Write custom valid registry with different IDs and swapped order
         custom_registry = {
@@ -355,7 +407,8 @@ class DevAppBundlePackagingTests(unittest.TestCase):
             plist = plistlib.load(fp)
         bundle_dir = disp_app_3 / plist["AgentLensCoreResourceBundlePath"]
         detector_file = next((f for f in [bundle_dir / "Contents" / "Resources" / "DefaultDetectors.json", bundle_dir / "DefaultDetectors.json"] if f.is_file()), None)
-        self.assertIsNotNone(detector_file)
+        if detector_file is None:
+            self.fail("DefaultDetectors.json missing from the disposable resource bundle")
         detector_file.write_text("{ not json at all", encoding="utf-8")
 
         binary = disp_app_3 / "Contents" / "MacOS" / "AgentLensApp"
@@ -386,7 +439,8 @@ class DevAppBundlePackagingTests(unittest.TestCase):
             plist = plistlib.load(fp)
         bundle_dir = disp_app_4 / plist["AgentLensCoreResourceBundlePath"]
         detector_file = next((f for f in [bundle_dir / "Contents" / "Resources" / "DefaultDetectors.json", bundle_dir / "DefaultDetectors.json"] if f.is_file()), None)
-        self.assertIsNotNone(detector_file)
+        if detector_file is None:
+            self.fail("DefaultDetectors.json missing from the disposable resource bundle")
         detector_file.write_text(json.dumps({"schemaVersion": 999, "detectors": []}), encoding="utf-8")
 
         binary = disp_app_4 / "Contents" / "MacOS" / "AgentLensApp"
@@ -762,7 +816,8 @@ class DevAppBundlePackagingTests(unittest.TestCase):
             if candidate.is_file():
                 detector_file = candidate
                 break
-        self.assertIsNotNone(detector_file, "DefaultDetectors.json missing from packaged resource bundle")
+        if detector_file is None:
+            self.fail("DefaultDetectors.json missing from packaged resource bundle")
         with open(detector_file, "r", encoding="utf-8") as fp:
             data = json.load(fp)
         self.assertEqual(data.get("schemaVersion"), 2)
@@ -815,6 +870,735 @@ class DevAppBundlePackagingTests(unittest.TestCase):
         for tool_id in ["goose", "kiro-cli"]:
             self.assertNotIn("uvToolUpdate", detectors[tool_id].get("acceptedOperations", []))
             self.assertNotIn("uvToolUninstall", detectors[tool_id].get("acceptedOperations", []))
+
+    # M17 — the bundled CLI
+
+    def make_cli_isolation(self, name: str = "cli-isolation", deny_build_tree: bool = True) -> dict:
+        """A fresh disposable cwd, home, zsh startup configuration and fixture-only PATH.
+
+        Every path contains a space so symlink and relocation handling cannot rely on a
+        space-free layout. `CFFIXED_USER_HOME` is set because Foundation's `NSHomeDirectory()`
+        (used to expand declared `~` search roots) honours it, which keeps the real user home out
+        of the scan. No real user directory, shell profile or manager is consulted or written.
+
+        `deny_build_tree=False` writes an allow-everything profile. That variant proves the
+        packaged CLI needs no inaccessibility to fail closed: with every build product readable
+        and a debug resource override naming one of them, a damaged app payload must still be a
+        clean refusal, so no build-tree registry can stand in for the packaged one.
+        """
+        iso = self.packaging_dir / name
+        if iso.exists():
+            shutil.rmtree(iso)
+        paths = {
+            "home": iso / "disposable home",
+            "cwd": iso / "disposable cwd",
+            "bin": iso / "fixture bin",
+            "links": iso / "external links",
+            "tmp": iso / "disposable tmp",
+        }
+        for directory in paths.values():
+            directory.mkdir(parents=True)
+
+        # The login-shell capture runs `env -0`, so `env` must be reachable from the fixture PATH.
+        # A symlink to the system binary keeps the directory fixture-only without copying it.
+        (paths["bin"] / "env").symlink_to("/usr/bin/env")
+        # One deterministic fixture tool, so a found PATH entry proves the fixture PATH was used.
+        fixture_codex = paths["bin"] / "codex"
+        fixture_codex.write_text("#!/bin/sh\nprintf 'codex 9.9.9\\n'\n", encoding="utf-8")
+        fixture_codex.chmod(0o755)
+
+        # zsh reads .zprofile (login) and .zshrc (interactive) from the disposable HOME. Both set
+        # PATH to the fixture directory alone, after /etc/zprofile's path_helper.
+        for profile in [".zprofile", ".zshrc"]:
+            (paths["home"] / profile).write_text(
+                f'export PATH="{paths["bin"]}"\n', encoding="utf-8"
+            )
+
+        # The relocation must be readable with the build tree and the repository denied, so
+        # neither the SwiftPM products nor any source copy can stand in for the packaged payload.
+        denials = ""
+        if deny_build_tree:
+            denials = (
+                f'(deny file-read* (subpath "{self.swiftpm_dir.resolve()}"))\n'
+                f'(deny file-read* (subpath "{self.repo_root.resolve()}"))\n'
+            )
+        sandbox_profile = iso / "deny-build-tree.sb"
+        sandbox_profile.write_text(
+            "(version 1)\n(allow default)\n" + denials,
+            encoding="utf-8",
+        )
+
+        paths["sandbox"] = sandbox_profile
+        return paths
+
+    def cli_environment(self, iso: dict) -> dict:
+        """An explicit, minimal environment: no inherited PATH, home or shell override."""
+        return {
+            "HOME": str(iso["home"]),
+            "ZDOTDIR": str(iso["home"]),
+            "CFFIXED_USER_HOME": str(iso["home"]),
+            "TMPDIR": str(iso["tmp"]),
+            "PATH": "/usr/bin:/bin",
+            "LANG": "en_US.UTF-8",
+        }
+
+    def run_isolated_cli(
+        self,
+        executable: pathlib.Path,
+        iso: dict,
+        arguments: list,
+        timeout: int = 60,
+        extra_environment=None,
+    ):
+        """Run the packaged CLI with the isolation profile, disposable cwd/home and fixture PATH."""
+        environment = self.cli_environment(iso)
+        environment.update(extra_environment or {})
+        return subprocess.run(
+            ["sandbox-exec", "-f", str(iso["sandbox"]), str(executable)] + list(arguments),
+            cwd=str(iso["cwd"]),
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+
+    def cli_relocated_copy(self, name: str) -> pathlib.Path:
+        """A fresh copy of the built app under a path with spaces, never a move."""
+        destination_dir = self.packaging_dir / "relocated cli apps"
+        destination_dir.mkdir(parents=True, exist_ok=True)
+        destination = destination_dir / f"{name}.app"
+        if destination.exists():
+            shutil.rmtree(destination)
+        shutil.copytree(self.app_path, destination, symlinks=False)
+        return destination
+
+    def cli_app_metadata(self, app: pathlib.Path) -> dict:
+        with open(app / "Contents" / "Info.plist", "rb") as fp:
+            return plistlib.load(fp)
+
+    def write_cli_app_metadata(self, app: pathlib.Path, metadata: dict) -> None:
+        with open(app / "Contents" / "Info.plist", "wb") as fp:
+            plistlib.dump(metadata, fp, fmt=plistlib.FMT_XML)
+
+    def cli_app_and_bundle(self, name: str):
+        """A fresh relocated copy of the built app plus the resource bundle it declares."""
+        app = self.cli_relocated_copy(name)
+        return app, app / self.cli_app_metadata(app)["AgentLensCoreResourceBundlePath"]
+
+    def cli_link(self, iso: dict, name: str, target: pathlib.Path) -> pathlib.Path:
+        """An external symlink to a packaged CLI, in a path that contains a space."""
+        link = iso["links"] / name
+        if link.is_symlink() or link.exists():
+            link.unlink()
+        link.symlink_to(target)
+        self.assertTrue(os.path.islink(link))
+        return link
+
+    def cli_renamed_copy(self, name: str, bundle_filename: str) -> pathlib.Path:
+        """A fresh relocated copy of the built app under an explicit bundle filename."""
+        copy = self.cli_relocated_copy(name)
+        renamed = copy.with_name(bundle_filename)
+        if renamed.exists():
+            shutil.rmtree(renamed)
+        copy.rename(renamed)
+        self.assertTrue(renamed.is_dir())
+        return renamed
+
+    def built_core_bundle(self) -> pathlib.Path:
+        """The real SwiftPM build product bundle of this scratch tree (for override probes)."""
+        bundle_name = self.cli_app_metadata(self.app_path)["AgentLensCoreResourceBundleName"] + ".bundle"
+        found = [p for p in self.swiftpm_dir.rglob(bundle_name) if p.is_dir()]
+        self.assertEqual(len(found), 1, f"expected exactly one built {bundle_name}, found {found}")
+        return found[0]
+
+    def debug_override_values(self, built_bundle: pathlib.Path) -> list:
+        """The two debug override values that genuinely reproduce masking.
+
+        The Swift Build generated accessor reads BOTH variables as a DIRECTORY and appends
+        `<package>_<target>.bundle` to it, so the reproducing value is the build products
+        directory the bundle lives in. A bundle path or a file URI silently misses the override
+        (the accessor's own candidates then answer), so it cannot show whether a packaged CLI
+        ignored the override or honoured it. The value is verified against that same rule here, so
+        an ineffective value fails loudly instead of passing vacuously.
+        """
+        directory = built_bundle.parent
+        value = str(directory)
+        bundle_name = built_bundle.name
+        self.assertTrue(
+            (pathlib.Path(value) / bundle_name).is_dir(),
+            "The override value must be the directory the accessor appends the bundle name to",
+        )
+        # Both variables take the same directory path: the accessor treats either one identically.
+        return [
+            ("PACKAGE_RESOURCE_BUNDLE_PATH", value),
+            ("PACKAGE_RESOURCE_BUNDLE_URL", value),
+        ]
+
+    def debug_override_branch_is_compiled_in(self, cli: pathlib.Path) -> bool:
+        """Whether this built product carries the Swift Build debug resource-override branch.
+
+        The generated accessor compiles its `PACKAGE_RESOURCE_BUNDLE_*` lookup only under DEBUG, so
+        the compiled binary — not an assumption about the configuration — is the authority. That
+        keeps "an override turns an unbundled control into 14 entries" a real observation in a
+        debug build, and absent rather than vacuously asserted in a release build where the branch
+        does not exist.
+        """
+        inspected = subprocess.run(
+            ["strings", "-a", str(cli)], capture_output=True, text=True, timeout=120
+        )
+        self.assertEqual(inspected.returncode, 0, f"strings failed on {cli}: {inspected.stderr}")
+        return "PACKAGE_RESOURCE_BUNDLE_PATH" in inspected.stdout
+
+    def assert_build_tree_denial_is_real(self, iso: dict) -> None:
+        """Prove the profile realizes a denial before trusting it as evidence."""
+        control_files = list(self.swiftpm_dir.rglob("DefaultDetectors.json"))
+        self.assertTrue(control_files, "No build-tree control file found in swiftpm")
+        control_file = control_files[0]
+        outside = subprocess.run(["cat", str(control_file)], capture_output=True, text=True, timeout=10)
+        self.assertEqual(outside.returncode, 0, "Outside sandbox read of the control file must succeed")
+        inside = subprocess.run(
+            ["sandbox-exec", "-f", str(iso["sandbox"]), "cat", str(control_file)],
+            capture_output=True, text=True, timeout=10
+        )
+        self.assertNotEqual(inside.returncode, 0, "Inside sandbox read of the build tree must be denied")
+        self.assertIn("Operation not permitted", inside.stderr)
+        repo_inside = subprocess.run(
+            ["sandbox-exec", "-f", str(iso["sandbox"]), "cat", str(self.repo_root / "Package.swift")],
+            capture_output=True, text=True, timeout=10
+        )
+        self.assertNotEqual(repo_inside.returncode, 0, "Inside sandbox read of the repository must be denied")
+
+    def assert_clean_cli_refusal(self, proc, expected_fragment: str, context: str = "") -> None:
+        """A refused packaged run: ordinary exit 1, a named defect and nothing else.
+
+        The diagnostic must be path-free (no absolute path at all), so a relocation, a temp root
+        or a home directory can never leak into an operator-visible message; no detector table
+        may be printed; and the process must not die by signal — a generated resource accessor's
+        `fatalError` (SIGTRAP) or any `Fatal error` line is a failure, not a refusal.
+        """
+        self.assertEqual(proc.returncode, 1, f"{context}: must exit exactly 1, not signal/other: {proc.stderr}")
+        self.assertEqual(proc.stdout.strip(), "", f"{context}: no detector table may be printed")
+        self.assertIn(expected_fragment, proc.stderr, f"{context}: diagnostic must name the defect")
+        self.assertNotIn("/", proc.stderr, f"{context}: the diagnostic must be path-free")
+        self.assertNotIn("Fatal error", proc.stderr, f"{context}: no fatalError text may appear")
+
+    def assert_isolated_fixture_scan(self, stdout: str, iso: dict, count: int) -> None:
+        """Assertions shared by the direct and symlinked runs of the real CLI."""
+        self.assertRegex(stdout, rf"AI AGENTS\s+{count}\b")
+        self.assertNotIn("WARNING: The login shell could not be captured", stdout,
+                         "The fixture login shell must be captured, not the fallback PATH")
+        self.assertIn(f'PATH entry "{iso["bin"]}"', stdout,
+                      "The fixture-only PATH must be the authoritative discovered PATH")
+        self.assertIn("9.9.9", stdout, "The fixture tool version must come from the fixture PATH")
+        self.assertIn("offline mode was requested", stdout, "The scan must run offline")
+        self.assertNotIn(str(pathlib.Path.home()), stdout,
+                         "The real user home must not appear in an isolated scan")
+
+    def test_11_packaged_cli_is_regular_executable_from_the_built_product(self):
+        macos_dir = self.app_path / "Contents" / "MacOS"
+        app_executable = macos_dir / "AgentLensApp"
+        cli = macos_dir / "agent-lens"
+
+        self.assertTrue(app_executable.is_file(), f"App executable missing at {app_executable}")
+        self.assertTrue(cli.is_file(), f"Bundled CLI missing at {cli}")
+        self.assertFalse(cli.is_symlink(), "The bundled CLI must be a regular file, not a symlink")
+        self.assertTrue(os.access(cli, os.X_OK), "The bundled CLI must be executable")
+        self.assertGreater(cli.stat().st_size, 0, "The bundled CLI must not be empty")
+
+        # Same product bytes as the real build of the SAME configuration and scratch tree.
+        # The product is the exact sibling of the unique built Core resource bundle. An optimized
+        # build also emits `agent-lens.dSYM/Contents/Resources/DWARF/agent-lens`, so a recursive
+        # match by name would find two candidates and could compare against the symbol file.
+        built_cli = self.built_core_bundle().parent / "agent-lens"
+        self.assertTrue(built_cli.is_file(), f"Built CLI product missing at {built_cli}")
+        self.assertFalse(built_cli.is_symlink(),
+                         "The built CLI product must be a regular file, not a symlink")
+        self.assertTrue(os.access(built_cli, os.X_OK), "The built CLI product must be executable")
+        self.assertEqual(cli.read_bytes(), built_cli.read_bytes(),
+                         "The packaged CLI must be the built agent-lens product, byte for byte")
+
+        # Main executable and metadata layout are unchanged by the second product.
+        with open(self.app_path / "Contents" / "Info.plist", "rb") as fp:
+            plist = plistlib.load(fp)
+        self.assertEqual(plist.get("CFBundleExecutable"), "AgentLensApp")
+        self.assertEqual(plist.get("CFBundleIdentifier"), "com.agentlens.AgentLensApp")
+        self.assertIsNotNone(plist.get("AgentLensCoreResourceBundleName"))
+        self.assertIsNotNone(plist.get("AgentLensCoreResourceBundlePath"))
+        self.assertTrue(registry_file_in_app(self.app_path).is_file())
+
+    def test_12_cli_reads_relocated_registry_directly_under_build_tree_denial(self):
+        iso = self.make_cli_isolation()
+
+        # Prove the denial is real before trusting it as evidence: the same build-tree file is
+        # readable outside the profile and refused inside it.
+        self.assert_build_tree_denial_is_real(iso)
+
+        relocated = self.cli_relocated_copy("Agent Lens Packaged Copy")
+        self.assertIn(" ", str(relocated), "The relocated app path must contain a space")
+        proc = self.run_isolated_cli(relocated / "Contents" / "MacOS" / "agent-lens", iso, ["scan", "--offline"])
+        self.assertEqual(proc.returncode, 0, f"Relocated CLI scan failed: {proc.stderr}")
+        self.assertEqual(proc.stderr.strip(), "", f"Relocated CLI scan wrote to stderr: {proc.stderr}")
+        self.assert_isolated_fixture_scan(proc.stdout, iso, 14)
+        self.assertIn("Grok CLI", proc.stdout)
+
+    def test_13_cli_reads_relocated_registry_through_external_symlink(self):
+        iso = self.make_cli_isolation()
+        relocated = self.cli_relocated_copy("Agent Lens Symlink Target")
+        link = iso["links"] / "agent lens"
+        if link.is_symlink() or link.exists():
+            link.unlink()
+        link.symlink_to(relocated / "Contents" / "MacOS" / "agent-lens")
+        self.assertTrue(os.path.islink(link))
+        self.assertIn(" ", str(link), "The external symlink path must contain a space")
+
+        proc = self.run_isolated_cli(link, iso, ["scan", "--offline"])
+        self.assertEqual(proc.returncode, 0, f"Symlinked CLI scan failed: {proc.stderr}")
+        self.assertEqual(proc.stderr.strip(), "", f"Symlinked CLI scan wrote to stderr: {proc.stderr}")
+        self.assert_isolated_fixture_scan(proc.stdout, iso, 14)
+
+        # Discriminating change: only the RELOCATED app's payload is rewritten. The symlinked
+        # CLI must follow the relocation — the original build and the denied build tree are
+        # unreachable, so a 14 -> 2 change can only come from the relocated bundle.
+        registry_file_in_app(relocated).write_text(
+            json.dumps(custom_two_detector_registry(), indent=2), encoding="utf-8"
+        )
+        discriminating = self.run_isolated_cli(link, iso, ["scan", "--offline"])
+        self.assertEqual(discriminating.returncode, 0, f"Discriminating scan failed: {discriminating.stderr}")
+        self.assertRegex(discriminating.stdout, r"AI AGENTS\s+2\b")
+        self.assertIn("Codex", discriminating.stdout)
+        self.assertIn("OpenCode", discriminating.stdout)
+        self.assertNotIn("Grok CLI", discriminating.stdout,
+                         "The relocated payload is authoritative; no build-tree registry may be read")
+
+        # The untouched original build still reports its own packaged registry.
+        original = self.run_isolated_cli(self.app_path / "Contents" / "MacOS" / "agent-lens", iso,
+                                         ["scan", "--offline"])
+        self.assertEqual(original.returncode, 0, f"Original CLI scan failed: {original.stderr}")
+        self.assertRegex(original.stdout, r"AI AGENTS\s+14\b")
+
+    def test_14_packaged_cli_refuses_damaged_payload_directly_and_through_a_link(self):
+        """M17-A: every damaged-payload refusal is a clean exit 1, direct and symlinked.
+
+        The matrix runs twice: once with the build tree and repository denied, and once with
+        everything readable. The accessible run is the discriminating one — no refusal may rely
+        on the build tree being unreachable, so no build-tree registry can stand in for the
+        packaged payload, and no debug override can turn a failure into a 14-entry scan.
+        """
+        situations = {
+            "missing registry file": (
+                lambda app, bundle: registry_file_in_app(app).unlink(),
+                "registry file is missing",
+            ),
+            "damaged registry file": (
+                lambda app, bundle: registry_file_in_app(app).write_text(
+                    "{ not json at all", encoding="utf-8"
+                ),
+                "invalid JSON",
+            ),
+            "missing resource bundle": (
+                lambda app, bundle: shutil.rmtree(bundle),
+                "declared resource bundle is missing",
+            ),
+        }
+
+        for profile_label, deny_build_tree in (("denied build tree", True),
+                                               ("accessible build tree", False)):
+            iso = self.make_cli_isolation(
+                name="cli-isolation", deny_build_tree=deny_build_tree
+            )
+            if deny_build_tree:
+                self.assert_build_tree_denial_is_real(iso)
+            else:
+                # The mirror image of the denial proof: the same build-tree control file IS
+                # readable here, so a fallback to it would have succeeded.
+                control_files = list(self.swiftpm_dir.rglob("DefaultDetectors.json"))
+                self.assertTrue(control_files, "No build-tree control file found in swiftpm")
+                reachable = subprocess.run(
+                    ["sandbox-exec", "-f", str(iso["sandbox"]), "cat", str(control_files[0])],
+                    capture_output=True, text=True, timeout=10
+                )
+                self.assertEqual(reachable.returncode, 0,
+                                 "The accessible profile must leave the build tree readable")
+
+            for index, (case, (mutate, fragment)) in enumerate(situations.items()):
+                app, bundle = self.cli_app_and_bundle(f"{profile_label} {case}")
+                mutate(app, bundle)
+                direct = app / "Contents" / "MacOS" / "agent-lens"
+
+                proc = self.run_isolated_cli(direct, iso, ["scan", "--offline"])
+                self.assert_clean_cli_refusal(
+                    proc, fragment, f"{profile_label}: {case} (direct invocation)"
+                )
+
+                link = self.cli_link(iso, f"{index} {case}", direct)
+                linked = self.run_isolated_cli(link, iso, ["scan", "--offline"])
+                self.assert_clean_cli_refusal(
+                    linked, fragment, f"{profile_label}: {case} (external symlink)"
+                )
+                # The link location is not provenance: both runs refuse in the same words.
+                self.assertEqual(proc.stderr, linked.stderr,
+                                 f"{case}: a link must not change the diagnostic")
+
+    def test_15_packaged_cli_ignores_debug_overrides_and_refuses_broken_metadata(self):
+        """M17-A: no override and no malformed app metadata can reach a bundled fallback.
+
+        Accessible build tree on purpose, and each override names the REAL build products
+        directory, so a packaged CLI that consulted the generated accessor would load the 14
+        build-tree detectors. The relocated app carries a DISTINCT two-entry payload instead, so
+        "ignored the override" and "masked by the override" are different observations rather
+        than the same 14 either way. Every override is exercised directly and through an
+        external link, because the link is what made `Bundle.main` point away from the app.
+        """
+        iso = self.make_cli_isolation(name="cli-isolation-overrides", deny_build_tree=False)
+        built_bundle = self.built_core_bundle()
+        self.assertTrue(built_bundle.is_dir(), "The override target must be a real build product")
+        self.assertTrue(
+            (built_bundle / "Contents" / "Resources" / "DefaultDetectors.json").is_file()
+            or (built_bundle / "DefaultDetectors.json").is_file(),
+            "The build product must itself carry a readable registry",
+        )
+        overrides = self.debug_override_values(built_bundle)
+
+        # Control: the same variable and value DO change the outcome for a process that consults
+        # the accessor, which is what makes "the packaged CLI read its own payload instead" a real
+        # observation. An unbundled copy of the product (outside every `.app`) keeps the historical
+        # `Bundle.module` path by design, so it is given its OWN adjacent two-entry bundle: it reads
+        # exactly those two entries unaided, and fourteen only where the debug override branch is
+        # compiled in. The adjacent bundle is also what keeps an unbundled run from trapping in the
+        # generated accessor's `fatalError` in a build that has no override branch.
+        control_dir = self.packaging_dir / "override control"
+        if control_dir.exists():
+            shutil.rmtree(control_dir)
+        control_dir.mkdir(parents=True)
+        control_cli = control_dir / "agent-lens"
+        shutil.copy2(self.app_path / "Contents" / "MacOS" / "agent-lens", control_cli)
+        control_cli.chmod(0o755)
+        adjacent_bundle = control_dir / built_bundle.name
+        shutil.copytree(built_bundle, adjacent_bundle, symlinks=False)
+        registry_file_in_bundle(adjacent_bundle).write_text(
+            json.dumps(custom_two_detector_registry(), indent=2), encoding="utf-8"
+        )
+
+        control = self.run_isolated_cli(control_cli, iso, ["scan", "--offline"])
+        self.assertEqual(control.returncode, 0, f"unbundled control failed: {control.stderr}")
+        self.assertRegex(control.stdout, r"AI AGENTS\s+2\b",
+                         "the unbundled control must read its own adjacent resource bundle")
+        self.assertNotIn("Grok CLI", control.stdout)
+
+        overrides_are_compiled_in = self.debug_override_branch_is_compiled_in(control_cli)
+        for variable, value in overrides:
+            control = self.run_isolated_cli(
+                control_cli, iso, ["scan", "--offline"], extra_environment={variable: value}
+            )
+            self.assertEqual(control.returncode, 0,
+                             f"override control {variable} failed: {control.stderr}")
+            if overrides_are_compiled_in:
+                self.assertRegex(control.stdout, r"AI AGENTS\s+14\b",
+                                 f"override {variable} must be effective for an unbundled CLI")
+                self.assertIn("Grok CLI", control.stdout)
+            else:
+                self.assertRegex(control.stdout, r"AI AGENTS\s+2\b",
+                                 f"override {variable} must be compiled out of this build")
+
+        # Healthy payload: the app's own two entries must be what the scan reports.
+        healthy, healthy_bundle = self.cli_app_and_bundle("Agent Lens Override Probe")
+        registry_file_in_app(healthy).write_text(
+            json.dumps(custom_two_detector_registry(), indent=2), encoding="utf-8"
+        )
+        healthy_cli = healthy / "Contents" / "MacOS" / "agent-lens"
+        healthy_link = self.cli_link(iso, "override probe link", healthy_cli)
+        for variable, value in overrides:
+            for label, executable in (("direct", healthy_cli), ("external symlink", healthy_link)):
+                proc = self.run_isolated_cli(
+                    executable, iso, ["scan", "--offline"], extra_environment={variable: value}
+                )
+                context = f"debug override {variable} ({label})"
+                self.assertEqual(proc.returncode, 0, f"{context}: scan failed: {proc.stderr}")
+                self.assertEqual(proc.stderr.strip(), "", f"{context}: wrote to stderr")
+                self.assertRegex(proc.stdout, r"AI AGENTS\s+2\b",
+                                 f"{context}: the app's own payload must be authoritative")
+                self.assertNotIn("Grok CLI", proc.stdout,
+                                 f"{context}: no build-product registry may be read")
+        self.assertTrue(healthy_bundle.is_dir())
+
+        # Missing payload against the same override: a refusal, direct and linked.
+        damaged, damaged_bundle = self.cli_app_and_bundle("Agent Lens Override Missing Bundle")
+        shutil.rmtree(damaged_bundle)
+        damaged_cli = damaged / "Contents" / "MacOS" / "agent-lens"
+        damaged_link = self.cli_link(iso, "missing bundle link", damaged_cli)
+        for variable, value in overrides:
+            for label, executable in (("direct", damaged_cli), ("external symlink", damaged_link)):
+                proc = self.run_isolated_cli(
+                    executable, iso, ["scan", "--offline"], extra_environment={variable: value}
+                )
+                self.assert_clean_cli_refusal(
+                    proc, "declared resource bundle is missing",
+                    f"debug override {variable} ({label})",
+                )
+
+        # Broken or absent declarations: the packaged CLI never falls back, so each is a refusal
+        # in the app-resource vocabulary, and the app's own preflight is unaffected.
+        no_name, _ = self.cli_app_and_bundle("Agent Lens No Name Marker")
+        no_name_metadata = self.cli_app_metadata(no_name)
+        no_name_metadata.pop("AgentLensCoreResourceBundleName")
+        self.write_cli_app_metadata(no_name, no_name_metadata)
+        self.assert_clean_cli_refusal(
+            self.run_isolated_cli(no_name / "Contents" / "MacOS" / "agent-lens", iso,
+                                  ["scan", "--offline"]),
+            "incomplete marker pair",
+            "missing name marker",
+        )
+
+        no_markers, _ = self.cli_app_and_bundle("Agent Lens No Markers")
+        no_markers_metadata = self.cli_app_metadata(no_markers)
+        no_markers_metadata.pop("AgentLensCoreResourceBundleName")
+        no_markers_metadata.pop("AgentLensCoreResourceBundlePath")
+        self.write_cli_app_metadata(no_markers, no_markers_metadata)
+        self.assert_clean_cli_refusal(
+            self.run_isolated_cli(no_markers / "Contents" / "MacOS" / "agent-lens", iso,
+                                  ["scan", "--offline"]),
+            "app registry resource: packaged app declares no registry bundle markers",
+            "no declared markers",
+        )
+
+        no_plist, _ = self.cli_app_and_bundle("Agent Lens No Info Plist")
+        (no_plist / "Contents" / "Info.plist").unlink()
+        link = self.cli_link(iso, "no plist link", no_plist / "Contents" / "MacOS" / "agent-lens")
+        self.assert_clean_cli_refusal(
+            self.run_isolated_cli(link, iso, ["scan", "--offline"]),
+            "app metadata is unreadable",
+            "missing Info.plist through a link",
+        )
+
+        # The app's primary-executable declaration, read on the CLI branch: an absent or
+        # non-string value is invalid metadata, and a value naming this same CLI is misleading.
+        # Both are refused in their own vocabulary instead of being believed or ignored.
+        absent_executable, _ = self.cli_app_and_bundle("Agent Lens No Primary Executable")
+        absent_metadata = self.cli_app_metadata(absent_executable)
+        absent_metadata.pop("CFBundleExecutable")
+        self.write_cli_app_metadata(absent_executable, absent_metadata)
+        self.assert_clean_cli_refusal(
+            self.run_isolated_cli(
+                absent_executable / "Contents" / "MacOS" / "agent-lens", iso, ["scan", "--offline"]
+            ),
+            "CFBundleExecutable is missing",
+            "absent primary executable metadata",
+        )
+
+        typed_executable, _ = self.cli_app_and_bundle("Agent Lens Non String Primary Executable")
+        typed_metadata = self.cli_app_metadata(typed_executable)
+        typed_metadata["CFBundleExecutable"] = 17
+        self.write_cli_app_metadata(typed_executable, typed_metadata)
+        self.assert_clean_cli_refusal(
+            self.run_isolated_cli(
+                typed_executable / "Contents" / "MacOS" / "agent-lens", iso, ["scan", "--offline"]
+            ),
+            "CFBundleExecutable must be a non-empty string",
+            "non-string primary executable metadata",
+        )
+
+    def test_16_packaged_cli_provenance_is_the_real_app_not_the_link_owner(self):
+        """M17-A: a link inside ANOTHER app still resolves to the app the CLI really lives in."""
+        iso = self.make_cli_isolation(name="cli-isolation-provenance")
+        real = self.cli_relocated_copy("Agent Lens Provenance Target")
+
+        # A foreign app with a complete, valid layout and its own valid declaration pointing at
+        # its own payload. If provenance followed the invoked path instead of the real location,
+        # this payload would be the one read.
+        foreign = self.packaging_dir / "foreign app" / "Foreign Actor.app"
+        if foreign.exists():
+            shutil.rmtree(foreign)
+        foreign_macos = foreign / "Contents" / "MacOS"
+        foreign_bundle = foreign / "Contents" / "Resources" / (
+            self.cli_app_metadata(self.app_path)["AgentLensCoreResourceBundleName"] + ".bundle"
+        )
+        foreign_macos.mkdir(parents=True)
+        foreign_bundle.mkdir(parents=True)
+        (foreign_bundle / "DefaultDetectors.json").write_text(
+            json.dumps({
+                "schemaVersion": 2,
+                "detectors": [{
+                    "id": "foreign-only",
+                    "displayName": "Foreign Only",
+                    "executableName": "foreign-only",
+                    "extraSearchRoots": [],
+                    "category": "aiAgent",
+                    "packages": [],
+                    "versionQuery": {"arguments": ["--version"], "stream": "stdout", "line": "first"},
+                }],
+            }, indent=2),
+            encoding="utf-8",
+        )
+        self.write_cli_app_metadata(foreign, self.cli_app_metadata(self.app_path))
+
+        link = foreign_macos / "agent-lens"
+        link.symlink_to(real / "Contents" / "MacOS" / "agent-lens")
+        self.assertIn(" ", str(link), "The link path must contain a space")
+
+        proc = self.run_isolated_cli(link, iso, ["scan", "--offline"])
+        self.assertEqual(proc.returncode, 0, f"Foreign-link scan failed: {proc.stderr}")
+        self.assertEqual(proc.stderr.strip(), "", f"Foreign-link scan wrote to stderr: {proc.stderr}")
+        self.assert_isolated_fixture_scan(proc.stdout, iso, 14)
+        self.assertNotIn("Foreign Only", proc.stdout,
+                         "The link's own app must never supply the registry")
+
+        # Discriminating change: only the REAL app's payload is rewritten, so the count can only
+        # follow the app the executable physically lives in.
+        registry_file_in_app(real).write_text(
+            json.dumps(custom_two_detector_registry(), indent=2), encoding="utf-8"
+        )
+        discriminating = self.run_isolated_cli(link, iso, ["scan", "--offline"])
+        self.assertEqual(discriminating.returncode, 0,
+                         f"Discriminating scan failed: {discriminating.stderr}")
+        self.assertRegex(discriminating.stdout, r"AI AGENTS\s+2\b")
+        self.assertNotIn("Grok CLI", discriminating.stdout)
+        self.assertNotIn("Foreign Only", discriminating.stdout)
+
+    def test_17_mutable_metadata_and_extension_case_cannot_mask_the_payload(self):
+        """M17-A rev 2/3: the bypasses Astra reproduced, and the single rule that closes them.
+
+        (1) Rewriting ONLY `CFBundleExecutable` to `agent-lens` in a linked app whose override
+            named the real build products directory read 14 entries, because the CLI had been
+            recognised by that mutable key.
+        (2) Renaming the same app `My Lens.APP` reproduced both failures, because the `.app`
+            suffix test was case-sensitive and the CLI fell through to `Bundle.main`.
+
+        A packaged CLI is identified by its literal physical file name alone, so no declaration can
+        promote it into the app's own branch: the mutation is refused on EVERY invocation — direct
+        or linked, with a healthy payload or none, with its markers removed, under both overrides
+        and with the build tree denied — instead of only through a link. A renamed app is still
+        that app, so its own two-entry payload is read with the build tree readable and the
+        override set.
+        """
+        built_bundle = self.built_core_bundle()
+        overrides = self.debug_override_values(built_bundle)
+
+        # (1) A declaration that claims the CLI is the app's own executable.
+        mutated_iso = self.make_cli_isolation(
+            name="cli-isolation-mutated-executable", deny_build_tree=False
+        )
+        mutated, mutated_bundle = self.cli_app_and_bundle("Agent Lens Mutated Executable")
+        mutated_metadata = self.cli_app_metadata(mutated)
+        mutated_metadata["CFBundleExecutable"] = "agent-lens"
+        self.write_cli_app_metadata(mutated, mutated_metadata)
+        registry_file_in_app(mutated).write_text(
+            json.dumps(custom_two_detector_registry(), indent=2), encoding="utf-8"
+        )
+        mutated_cli = mutated / "Contents" / "MacOS" / "agent-lens"
+        mutated_link = self.cli_link(mutated_iso, "mutated executable link", mutated_cli)
+
+        for label, executable in (("direct", mutated_cli), ("external symlink", mutated_link)):
+            for variable, value in overrides:
+                self.assert_clean_cli_refusal(
+                    self.run_isolated_cli(
+                        executable, mutated_iso, ["scan", "--offline"],
+                        extra_environment={variable: value},
+                    ),
+                    "app metadata has an invalid primary executable",
+                    f"mutated CFBundleExecutable ({label}), override {variable}",
+                )
+        self.assertTrue(mutated_bundle.is_dir(), "the refusal must not depend on a missing payload")
+
+        # The combined shape that read 14 entries with an accessible build tree and trapped with a
+        # denied one when a direct run believed the claim: the declaration is mutated, BOTH marker
+        # keys are gone and the resource bundle is removed. Direct and linked, both overrides, in
+        # both access modes — always the same named exit-1 refusal.
+        for access, deny_build_tree in (("accessible", False), ("denied", True)):
+            iso = self.make_cli_isolation(
+                name=f"cli-isolation-stripped-{access}", deny_build_tree=deny_build_tree
+            )
+            if deny_build_tree:
+                self.assert_build_tree_denial_is_real(iso)
+            stripped, stripped_bundle = self.cli_app_and_bundle(f"Agent Lens Mutated Stripped {access}")
+            stripped_metadata = self.cli_app_metadata(stripped)
+            stripped_metadata["CFBundleExecutable"] = "agent-lens"
+            stripped_metadata.pop("AgentLensCoreResourceBundleName")
+            stripped_metadata.pop("AgentLensCoreResourceBundlePath")
+            self.write_cli_app_metadata(stripped, stripped_metadata)
+            shutil.rmtree(stripped_bundle)
+            stripped_cli = stripped / "Contents" / "MacOS" / "agent-lens"
+            stripped_link = self.cli_link(iso, f"stripped {access}", stripped_cli)
+            for label, executable in (("direct", stripped_cli),
+                                      ("external symlink", stripped_link)):
+                for variable, value in overrides:
+                    self.assert_clean_cli_refusal(
+                        self.run_isolated_cli(
+                            executable, iso, ["scan", "--offline"],
+                            extra_environment={variable: value},
+                        ),
+                        "app metadata has an invalid primary executable",
+                        f"mutated, markers and bundle removed ({label}, {access} build tree), "
+                        f"override {variable}",
+                    )
+
+        # (2) Renamed app extension.
+        renamed_iso = self.make_cli_isolation(
+            name="cli-isolation-renamed-app", deny_build_tree=False
+        )
+        renamed = self.cli_renamed_copy("Agent Lens Rename Source", "My Lens.APP")
+        self.assertEqual(renamed.name, "My Lens.APP")
+        registry_file_in_app(renamed).write_text(
+            json.dumps(custom_two_detector_registry(), indent=2), encoding="utf-8"
+        )
+        renamed_cli = renamed / "Contents" / "MacOS" / "agent-lens"
+        renamed_link = self.cli_link(renamed_iso, "renamed app link", renamed_cli)
+        for variable, value in overrides:
+            for label, executable in (("direct", renamed_cli), ("external symlink", renamed_link)):
+                proc = self.run_isolated_cli(
+                    executable, renamed_iso, ["scan", "--offline"],
+                    extra_environment={variable: value},
+                )
+                context = f"renamed app extension, override {variable} ({label})"
+                self.assertEqual(proc.returncode, 0, f"{context}: scan failed: {proc.stderr}")
+                self.assertRegex(proc.stdout, r"AI AGENTS\s+2\b",
+                                 f"{context}: the renamed app's own payload must be read")
+                self.assertNotIn("Grok CLI", proc.stdout, f"{context}: no build-product registry")
+
+        # The renamed app with its payload removed refuses, direct and linked.
+        renamed_stripped = self.cli_renamed_copy("Agent Lens Rename Source", "My Lens Stripped.APP")
+        renamed_plist = self.cli_app_metadata(renamed_stripped)
+        shutil.rmtree(renamed_stripped / renamed_plist["AgentLensCoreResourceBundlePath"])
+        renamed_stripped_cli = renamed_stripped / "Contents" / "MacOS" / "agent-lens"
+        renamed_stripped_link = self.cli_link(
+            renamed_iso, "stripped renamed link", renamed_stripped_cli
+        )
+        for variable, value in overrides:
+            for label, executable in (("direct", renamed_stripped_cli),
+                                      ("external symlink", renamed_stripped_link)):
+                self.assert_clean_cli_refusal(
+                    self.run_isolated_cli(
+                        executable, renamed_iso, ["scan", "--offline"],
+                        extra_environment={variable: value},
+                    ),
+                    "declared resource bundle is missing",
+                    f"renamed and stripped, override {variable} ({label})",
+                )
+
+    def test_18_linked_info_plist_is_refused_before_it_is_read(self):
+        """A plist that is a symlink is refused, not followed to a declaration elsewhere.
+
+        The link names a complete, valid app declaration with a healthy payload, so a process
+        that followed it would succeed silently instead of refusing. `lstat` decides, before any
+        read, that the metadata path itself is not a regular file.
+        """
+        iso = self.make_cli_isolation(name="cli-isolation-linked-plist", deny_build_tree=False)
+        app, _ = self.cli_app_and_bundle("Agent Lens Linked Plist")
+        plist = app / "Contents" / "Info.plist"
+        redirected = self.packaging_dir / "plist redirection" / "Redirected Info.plist"
+        redirected.parent.mkdir(parents=True, exist_ok=True)
+        redirected.write_bytes(plist.read_bytes())
+        plist.unlink()
+        plist.symlink_to(redirected)
+        self.assertTrue(plist.is_symlink())
+
+        cli = app / "Contents" / "MacOS" / "agent-lens"
+        link = self.cli_link(iso, "linked plist", cli)
+        for label, executable in (("direct", cli), ("external symlink", link)):
+            self.assert_clean_cli_refusal(
+                self.run_isolated_cli(executable, iso, ["scan", "--offline"]),
+                "app metadata is unreadable",
+                f"linked Info.plist ({label})",
+            )
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Test development macOS app bundle packaging and preflight.")
