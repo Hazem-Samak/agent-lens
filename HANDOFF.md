@@ -1,9 +1,11 @@
 # M12 hand-off — safe stop point (2026-11-13)
 
+> **M17 on `codex/m17-bundled-cli`** — The [plan](briefs/M17-plan.md) and [acceptance record](walkthroughs/M17-acceptance.md) cover the packaged CLI, opt-in link, native Settings and independent tests. Check hosted results on the exact PR head and wait for the owner's merge decision. M18 and release work require separate authorization.
+>
 > **M16 delivered — 2026-12-13:** [PR #7](https://github.com/Hazem-Samak/agent-lens/pull/7) merged into `main` on 2026-12-13 at `d467d33` (head `3bdc112`). Hosted [CI](https://github.com/Hazem-Samak/agent-lens/actions/runs/49099871354) passed on that merge. No release was authorized. The 300 ms draw target was missed. The
 > [acceptance record](walkthroughs/M16-acceptance.md) covers saved inventory, the menu-bar
 > item, activation refresh, and opt-in periodic checks.
-> The next product milestone is M17, the bundled CLI and optional Terminal link.
+> The native menu verification limitation remains in that record.
 >
 > **M15 closeout — 2026-12-06:** The owner closed M15 after
 > [feasibility](walkthroughs/M15-A-evidence/report.md). No official Cargo install was found

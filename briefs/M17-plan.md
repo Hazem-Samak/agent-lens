@@ -142,3 +142,19 @@ Base unchanged. Only Sources/AgentLensAppSupport/CLILinkSettings.swift (6bf48d4d
 3. Bidirectional admission. The existing shared admission closure only checks at the start of an install/remove. Rescan is still enabled and accepted while the link is being published. Expose the existing section's isWorking from the shared view model without initializing Settings. Prevent manual or automatic rescan/check from starting until the mutation finishes, including model entry before invalidation, focused commands and toolbar controls. Keep cancellation, lifecycle and other pipeline semantics intact. No invented cancellable inventory phase or unrelated UI. Preserve the working test for an externally supplied provider refresh. Add a deterministic model test for the reverse direction if feasible (internal fixture injection is OK). I will hold the fixture lock and exercise native controls again.
 
 Follow C revision 1 isolated gates and reporting, plus InventoryViewModel and PeriodicUpdateScheduler in the same focused filter. No other tests, no launch, personal edits, staging, Git writes or delegation. Keep changes bounded.
+
+## D — Combined acceptance and CI
+
+C accepted locally at `82b0b49578c93bfc14ed5708aaae6f48a3648238`. Astra independently measured 875 Core and 311 AppSupport tests (1,186 individual passes), 21 guard fixtures, 39 accessor tests and 18 packaging tests in each of debug and optimized builds. The native journey passed on the relocated debug app. Freeze product, tests and builder.
+
+DeepSeek may edit **only** `.github/workflows/ci.yml` (starting SHA-256 `1529a1d7487ca293af408a98c2ff8191daa8d750595cb153daf5e127f208e9bd`). Within the existing embedded verifier:
+
+- Record the M17 measurement alongside historical counts. Increase Core from 863 to 875, AppSupport from 184 to 311, both total floors from 1047 to 1186 and packaging from 10 to 18.
+- Keep the existing anchors and add two AppSupport passing events confirmed in the full run, `removalRefusesAReplacedLinkEvenWhenItIsIdentical` and `aLaterInspectionWithdrawsASuccessLineTheStateNoLongerSupports`. Update the adjacent comment without claiming a hosted result. Preserve all existing checks, parser logic, step structure, permissions, toolchains, pins and both jobs. No other edits.
+- Verify the scoped diff, compile the embedded verifier in memory and check the values, positive and negative synthetic counts and anchors. No external downloads. Use a single private mktemp root with env -i, disposable HOME, CFFIXED_USER_HOME, ZDOTDIR, TMPDIR and caches, PYTHONDONTWRITEBYTECODE=1, PATH=/usr/bin:/bin:/usr/sbin:/sbin. No shared pointer file, no Swift, app, CLI, personal changes, other checkout edits, Git writes, remote operations or delegates. Report exact file hash, tests and limitations.
+
+Astra reviews the change against real local logs and controls, owns the documentation, commit and push, and verifies hosted checks on the PR head. Merge requires the owner's explicit decision.
+
+### D revision 1 — Workflow label
+
+The verifier passed independent replay. Change only the step name from “Packaging checks (all ten)” to “Packaging checks” so the display stays accurate as the suite grows. Freeze the verifier and job definitions. Astra will compare the workflow bytes and rerun the verifier.

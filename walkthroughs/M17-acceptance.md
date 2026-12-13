@@ -124,3 +124,37 @@ The initial focused serial command stopped before tests at TestingMacros. The do
 I repeated the native matrix on the exported debug app. The locked install displayed Applying the change and disabled Rescan, Check Updates and Refresh Updates. The earlier executable won the disposable shell's command lookup. Accessibility placed the command -v check before the example and explicitly conditioned its use on the shown link path. A separate app copy now described the recorded target without claiming it belonged to that copy. Check Link Status withdrew the old success after an identical replacement and displayed the correct path. No example appeared during initial collisions or with missing proof.
 
 The working app and linked command agreed on 14 known tools with one standalone Codex 9.9.9 and the same winner. Restart, owned removal, app movement, explicit reinstall, file and link replacements, initial and late collisions, missing product, unavailable directory, explicit refresh, degraded startup, PATH change via Rescan and off-PATH removal passed. Checks ran in isolated, relocated copies and used native Accessibility, not a simulator. The section tests exercise preserved removal and warning presentation. A real disk flush failure was not forced. A quit during the short filesystem change is not joined by the existing window termination gate. As with a crash, interrupted proof may require manual review. Wait for the result before quitting.
+
+**C accepted locally at `82b0b49578c93bfc14ed5708aaae6f48a3648238`.** All seven files matched the tested hashes above.
+
+## D — Combined acceptance
+
+I exported the committed product at `82b0b49578c93bfc14ed5708aaae6f48a3648238` with `git archive`. The following checks used that export on an arm64 Mac with Apple Swift 6.4.2. The Swift suite used a fresh build tree, a disposable HOME, ZDOTDIR, caches and TMPDIR, neither Agent Lens test override, and the [corrected cache isolation](#baseline-isolation-correction). The parent and minimal child resolved the same denied cache location. The account cache was empty after testing.
+
+| Independent check | Result |
+|---|---|
+| `swift test --scratch-path <fresh> --no-parallel` | 875 Core and 311 AppSupport, 1,186 individual passing events, zero failures or skips. The clean run needed no plugin flag. |
+| `scripts/check-core-ui-imports.py` with each source root | 51 Core and 11 AppSupport files clean |
+| `Tests/Packaging/test_core_ui_imports.py` | 21 passed |
+| `Tests/Packaging/test_build_dev_app_accessor.py` | 39 passed |
+| Separate debug and optimized builds with `scripts/build-dev-app.py` followed by `Tests/Packaging/test_dev_app_bundle.py` | 18 passed in each configuration |
+| Debug packaged CLI SHA-256 | `6f6b98e52a361b3b1064046e753369f1b9c536472740c250d62a384462548421` |
+| Optimized packaged CLI SHA-256 | `f9fa2d69ecb1fc4b7f5f28c0d7bcc79ed2d6a36dde1927ab8c9436216402b579` |
+
+I repeated the relocated debug checks in disposable homes with private startup files and fixture paths. The unbundled product and healthy linked copy returned 14 tools. Removing the bundled JSON or bundle gave a diagnostic, empty stdout and exit 1. Neither an accessible build nor either effective debug override rescued a missing bundle. Denying the build tree also produced a clean refusal.
+
+The native Accessibility run repeated the C matrix with the newly built app. I compared the app's inventory and winning path to direct and linked offline output, including after moving the app. The 14 known tools included one installed synthetic Codex 9.9.9, no off-PATH installations and no shadowed tools. Installation required the button. Restart, removal, move, reinstall, missing and unwritable destinations, PATH changes, initial and late collisions, stale removal, missing proof, replaced-link refresh, degraded capture, lock contention and a second copy behaved as recorded above. The native journey used the debug app. The optimized build received the packaging checks only.
+
+No signed or public distribution was produced. The M16 timing miss and menu verification limits remain open. Merge, release, branch deletion and M18 require separate authorization.
+
+### Additional controls
+
+- I also selected SwiftPM's native backend for the three builder invocations through a temporary PATH wrapper. Its generated accessor had a literal fallback into the build tree. All 18 debug packaging tests passed, including the missing-resource checks with build access. This was a local compatibility probe. The toolchain warned that this backend is deprecated.
+- With one nonexistent directory and one unwritable directory on the fixture PATH, native Settings showed guidance and created neither the missing directory nor ownership records. After the original app path disappeared, a fresh copy reported the missing target, hid the command example and removed the original proven link only after an explicit press.
+- I parsed both workflow jobs and executed the embedded count verifier with the real Swift and packaging logs. The longest run step was 19,556 characters. The verifier accepted the measured counts, a single combined summary and reversed component summaries. It rejected 1,185 combined tests, either component losing one test even with the same overall total, each missing required event, a Swift skip or failure, 17 packaging tests and a packaging skip. The guard fixture minimum remains 21. The two new required events cover same-target replacement and withdrawal of a stale success message.
+
+Hosted CI is a separate delivery check. Use the head SHA and check URLs recorded on the pull request. These local results do not establish hosted success.
+
+The D worker initially wrote a temporary path pointer and a line-length check outside its private root. I declined a recursive cleanup based on that pointer. After checking the two notes' identity and contents, I authorized their individual removal and confirmed both were gone. The private evidence remained available. The workflow at SHA-256 `24df96fd168d1011f7070f0dd1334fb8a1224184c9b39618e66c998014971e8d` passed the independent controls above but still described ten packaging tests in the step label. I requested a label-only correction.
+
+**D accepted locally.** The final workflow SHA-256 is `a41b0e4ebc9c62904bab6a9ce0bfceb53ecf2ac0aed95783ed78a900463553ee`. Restoring the old display label in memory reproduced the previous digest exactly. I compared the parsed jobs and verifier syntax with the committed base and replayed all the independent count controls successfully. The accepted product, tests, package manifest and build scripts remain identical to `82b0b49578c93bfc14ed5708aaae6f48a3648238`.
