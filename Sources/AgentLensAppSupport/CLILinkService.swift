@@ -451,34 +451,34 @@ public final class CLILinkService: Sendable {
               )
         else {
             return .blocked(.replacedLink(
-                "The directory recorded for the link is gone or was replaced. Nothing was changed; the recorded link cannot be verified or removed from here."
+                "The directory recorded for the link \(receipt.linkPath) is gone or was replaced. Nothing was changed; the recorded link cannot be verified or removed from here."
             ))
         }
         guard let entry = Self.statAt(destination.file, Self.executableName, follow: false) else {
             return .blocked(.invalidProof(
-                "The recorded link is missing, but its ownership record remains. Nothing was changed."
+                "The recorded link \(receipt.linkPath) is missing, but its ownership record remains. Nothing was changed."
             ))
         }
         guard Self.isSymbolicLink(entry) else {
             return .blocked(.replacedLink(
-                "The recorded link was replaced by a different kind of object. Nothing was changed."
+                "The recorded link \(receipt.linkPath) was replaced by a different kind of object. Nothing was changed."
             ))
         }
         guard Identity(entry) == Identity(device: receipt.witnessDevice, inode: receipt.witnessInode)
         else {
             return .blocked(.replacedLink(
-                "The recorded link was replaced by a different object, even if it points at the same target. Nothing was changed."
+                "The recorded link \(receipt.linkPath) was replaced by a different object, even if it points at the same target. Nothing was changed."
             ))
         }
         guard entry.st_nlink == 2 else {
             return .blocked(.invalidProof(
-                "The recorded link has an unexpected number of names, so its ownership cannot be proven. Nothing was changed."
+                "The recorded link \(receipt.linkPath) has an unexpected number of names, so its ownership cannot be proven. Nothing was changed."
             ))
         }
         guard Self.readLink(at: destination.file, name: Self.executableName) == receipt.targetPath
         else {
             return .blocked(.replacedLink(
-                "The recorded link now points somewhere else. Nothing was changed."
+                "The recorded link \(receipt.linkPath) now points somewhere else. Nothing was changed."
             ))
         }
         return .installed(Self.installedLink(receipt: receipt, environment: environment, notes: []))
@@ -771,7 +771,7 @@ public final class CLILinkService: Sendable {
 
     private static func privateOverlapProblem(_ raw: String, _ tree: String) -> CLILinkProblem {
         .privatePathEntry(
-            "The login-shell PATH contains \(raw), which names this app's own private data (\(tree)) or a location below it. Installing there would put a second visible command on PATH, so nothing was created; remove that entry from PATH and rescan."
+            "The login-shell PATH contains \(raw), a location that names this app's own private data (\(tree)) or a location below it. Installing there would put a second visible command on PATH, so nothing was created; remove that entry from PATH and rescan."
         )
     }
 
@@ -1348,7 +1348,7 @@ public final class CLILinkService: Sendable {
             "The link at \(preview.linkPath) was removed. The bundled executable and the rest of the app are unchanged, so the app can be moved or deleted normally. Only this link was removed; nothing else on PATH was touched."
         if preservedReceipt {
             guidance +=
-                " The ownership record name \(receiptPath) now holds a different file, which was left in place because it is not the record this app wrote."
+                " The ownership record name \(receiptPath) now holds a different file. It was left in place because it is not the record this app wrote."
         }
 
         return .removed(CLILinkRemovalReport(

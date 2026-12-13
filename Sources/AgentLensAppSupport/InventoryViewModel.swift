@@ -749,6 +749,7 @@ public final class InventoryViewModel {
 
     private var canBeginAutomaticRefresh: Bool {
         !isBusy
+            && !isCLILinkWorking
             && !isCancelling
             && !isClearingCachedMetadata
             && !isTearingDownMutation
@@ -993,12 +994,67 @@ public final class InventoryViewModel {
         }
     }
 
+    // MARK: Terminal link (M17 §C)
+
+    /// The one Terminal-link section state for this session. It is created on first use — when the
+    /// Settings destination first renders the section — so launching, scanning, updating or opening
+    /// the window never reads, creates, installs or removes a link, and no environment is resolved
+    /// for it.
+    @ObservationIgnored private var cliLinkSettingsStorage: CLILinkSettingsModel?
+
+    /// True while the Terminal-link section is publishing or removing a link. It is reported by the
+    /// section itself (never read from a presented view), so the window can refuse a Rescan, Check or
+    /// menu action without initializing Settings.
+    public private(set) var isCLILinkWorking: Bool = false
+
+    /// The Terminal-link section's state, bound to the SAME session environment this model uses.
+    /// There is no second resolver and no process PATH anywhere in the section; an explicit Rescan
+    /// replaces the session value, and the section then reads the PATH the inventory reads. The
+    /// production locations are derived once, on first use, never on every render pass.
+    public func cliLinkSettings() -> CLILinkSettingsModel {
+        if let existing = cliLinkSettingsStorage { return existing }
+        return makeCLILinkSettings(
+            service: CLILinkSettingsModel.defaultApplicationSupportDirectory().map {
+                CLILinkService(applicationSupportDirectory: $0)
+            },
+            bundledCLIURL: CLILinkSettingsModel.defaultBundledCLIURL()
+        )
+    }
+
+    /// The one wiring point for the section: this model's session environment, its admission rule and
+    /// its working-state report. Tests reach it with a disposable service and command location; the
+    /// production entry point derives the app's own Application Support leaf and bundled command.
+    func makeCLILinkSettings(
+        service: CLILinkService?,
+        bundledCLIURL: URL?
+    ) -> CLILinkSettingsModel {
+        let created = CLILinkSettingsModel(
+            environment: self.service.environment,
+            service: service,
+            bundledCLIURL: bundledCLIURL,
+            admission: { [weak self] in self?.admitsCLILinkAction ?? false },
+            onWorkingChanged: { [weak self] working in self?.isCLILinkWorking = working }
+        )
+        cliLinkSettingsStorage = created
+        return created
+    }
+
+    /// Whether the window admits a Terminal-link mutation right now. The section checks this at
+    /// action entry as well, so a press never interleaves with a Rescan or another inventory action.
+    public var admitsCLILinkAction: Bool { !isBusy && !isCancelling && !isCLILinkWorking }
+
+    /// Whether a fresh scan, update check or Refresh may start. A Terminal-link mutation holds this
+    /// closed for its whole publication or removal, including from the toolbar, the menu bar and the
+    /// periodic scheduler, so no PATH capture interleaves with link proof.
+    public var admitsInventoryAction: Bool { !isBusy && !isCLILinkWorking }
+
     /// The only app entry point for explicit read-only ownership verification. It owns the same
     /// single pipeline slot as scan/update actions, so a conflicting action coalesces rather than
     /// interleaving, and it never clears update badges. Verification starts from the currently
     /// published selected entry and publishes only into that same entry while the selection and
     /// its observed target identity are unchanged.
     public func verifySelectedInstallation() async {
+        guard !isCLILinkWorking else { return }
         invalidatePendingUpdate()
         guard activePipeline == nil, updatePipeline == nil, uninstallPipeline == nil else { return }
         guard let entry = selectedEntry,
@@ -1062,6 +1118,7 @@ public final class InventoryViewModel {
     /// Update slot. The preparation stays in one pending slot; any selection/filter/scan/check/
     /// refresh/verify action invalidates it without mutation.
     public func prepareSelectedUpdate() async {
+        guard !isCLILinkWorking else { return }
         invalidatePendingUpdate()
         guard activePipeline == nil, updatePipeline == nil, uninstallPipeline == nil else { return }
         guard let entry = selectedEntry,
@@ -1380,6 +1437,7 @@ public final class InventoryViewModel {
     /// started preparation always name the same manager and selection; Core repeats full live
     /// verification and never trusts the observation.
     public func prepareSelectedUninstall() async {
+        guard !isCLILinkWorking else { return }
         invalidatePendingUpdate()
         guard activePipeline == nil, updatePipeline == nil, uninstallPipeline == nil else { return }
         guard let entry = selectedEntry,
@@ -1781,6 +1839,13 @@ public final class InventoryViewModel {
         owner: PipelineOwner,
         preservePublishedFactsUntilAccepted: Bool
     ) async {
+        // A Terminal-link mutation owns the filesystem for its whole publication or removal. The check
+        // runs BEFORE any published evidence is invalidated, so a refused Rescan or Check has no
+        // visible effect at all.
+        guard !isCLILinkWorking else {
+            if owner == .automaticRefresh { automaticRefreshPolicy.finishAttempt() }
+            return
+        }
         if owner == .window { invalidatePendingUpdate() }
         guard activePipeline == nil, updatePipeline == nil, uninstallPipeline == nil else {
             if owner == .automaticRefresh { automaticRefreshPolicy.finishAttempt() }
