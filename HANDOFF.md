@@ -1,9 +1,15 @@
 # M12 hand-off — safe stop point (2026-11-13)
 
-> **Current milestone status — 2026-12-06:** The owner closed M15 after
+> **Current milestone status — 2026-12-11:** M16 is technically accepted on
+> `codex/m16-retention`. Pull request #7 is open against `main` and is not merged. Delivery
+> to `main` and any release remain a separate owner decision. Its
+> [acceptance record](walkthroughs/M16-acceptance.md) covers saved inventory, the menu-bar
+> item, activation refresh, and opt-in periodic checks.
+> The next product milestone is M17, the bundled CLI and optional Terminal link.
+>
+> **M15 closeout — 2026-12-06:** The owner closed M15 after
 > [feasibility](walkthroughs/M15-A-evidence/report.md). No official Cargo install was found
-> for the 14 bundled tools in the channels checked, so no Cargo support shipped. The next
-> product milestone is M16: cached launch, menu bar, and opt-in refresh.
+> for the 14 bundled tools in the channels checked, and Cargo support was deferred.
 >
 > **STATUS: HISTORICAL — M12 IS DELIVERED TO `main`.** This file is the 2026-11-13 pause snapshot.
 > Resume tasks 1–5 below were executed the same day. PR #2 (`milestone/m11-catalogue`) merged at
