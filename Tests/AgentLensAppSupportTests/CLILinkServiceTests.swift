@@ -1874,14 +1874,14 @@ private func installFixture(
 
         let outcome = await service.install(preview, environment: environment, bundledCLIURL: sandbox.cli)
 
-        let refusal = try #require(refusal(outcome))
-        guard case .ioFailure(let message) = refusal.problem else {
-            Issue.record("expected an I/O failure refusal, got \(refusal.problem)")
+        let refused = try #require(refusal(outcome))
+        guard case .ioFailure(let message) = refused.problem else {
+            Issue.record("expected an I/O failure refusal, got \(refused.problem)")
             return
         }
         #expect(message.contains(sandbox.firstBin.path))
         // Nothing became public, and this attempt's private artifacts were removed again.
-        #expect(refusal.residualProofPaths == [])
+        #expect(refused.residualProofPaths == [])
         #expect(!exists(sandbox.link(in: sandbox.firstBin)))
         #expect(!exists(sandbox.witness))
         #expect(!exists(sandbox.receipt))
@@ -1913,8 +1913,8 @@ private func installFixture(
         ))
         let outcome = await service.install(preview, environment: environment, bundledCLIURL: sandbox.cli)
 
-        let refusal = try #require(refusal(outcome))
-        guard case .ioFailure = refusal.problem else {
+        let refused = try #require(refusal(outcome))
+        guard case .ioFailure = refused.problem else {
             Issue.record("expected an I/O failure refusal")
             return
         }
@@ -1922,7 +1922,7 @@ private func installFixture(
         // removed is reported by its own path — never as "nothing happened".
         #expect(!exists(sandbox.link(in: sandbox.firstBin)))
         #expect(!exists(sandbox.witness))
-        #expect(refusal.residualProofPaths == [sandbox.receipt.path])
+        #expect(refused.residualProofPaths == [sandbox.receipt.path])
         #expect(exists(sandbox.receipt))
     }
 

@@ -158,3 +158,7 @@ Astra reviews the change against real local logs and controls, owns the document
 ### D revision 1 — Workflow label
 
 The verifier passed independent replay. Change only the step name from “Packaging checks (all ten)” to “Packaging checks” so the display stays accurate as the suite grows. Freeze the verifier and job definitions. Astra will compare the workflow bytes and rerun the verifier.
+
+### Hosted correction — Swift Testing
+
+At `98f816264dc55da1a0ccb3b61ed457ba40f5e09a` rename only the two local bindings shadowing the refusal helper and their uses in Tests/AgentLensAppSupportTests/CLILinkServiceTests.swift. Keep every assertion, test name, production file and workflow unchanged. Astra compares the byte changes, reruns the serial suite and verifies hosted results on the new head.
