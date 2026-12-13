@@ -166,6 +166,7 @@ jobs:
           #   M12-E/F final (orchestrator-measured):         586 = Core 467 + AppSupport 119
           #   M13-H frozen product (local gate):            888 = Core 726 + AppSupport 162
           #   M14-H combined local gate:                  1,047 = Core 863 + AppSupport 184
+          #   M17 bundled-CLI combined gate:              1,186 = Core 875 + AppSupport 311
           # Floors sit at the final candidate, so a lost/zero/regressed target fails while an extra case
           # never does. R8's 37 new cases live in BundledRegistryResourceTests.swift; the new
           # local-only Python parser controls (Tests/Packaging/test_build_dev_app_accessor.py) are
@@ -185,9 +186,14 @@ jobs:
               "unknownKeysAreRejectedAtRootDefinitionFixturePackageAndQueryLevels",
               "makeDetectorUsesRegistryArgumentsInTheProductionPath",
           ]
-          # An AppSupport-owned test function, confirmed PASSED in real hosted output.
+          # AppSupport-owned test functions. The first was confirmed PASSED in
+          # real hosted output. The two below it were confirmed PASSED in the
+          # M17-D full local run and have NOT been observed on a hosted runner:
+          # their presence is a local measurement, not a hosted result.
           APPSUPPORT_ANCHORS = [
               "productionWiringUsesOnlyTheCoreLoginShellSeams",
+              "removalRefusesAReplacedLinkEvenWhenItIsIdentical",
+              "aLaterInspectionWithdrawsASuccessLineTheStateNoLongerSupports",
           ]
 
           SPECS = {
@@ -204,11 +210,11 @@ jobs:
                   # Exactly one combined summary OR exactly two component summaries.
                   "summaries": [1, 2],
                   "targets": [
-                      {"label": "Core", "floor": 863},
-                      {"label": "AppSupport", "floor": 184},
+                      {"label": "Core", "floor": 875},
+                      {"label": "AppSupport", "floor": 311},
                   ],
-                  "total_floor": 1047,
-                  "combined_total_floor": 1047,
+                  "total_floor": 1186,
+                  "combined_total_floor": 1186,
                   # Each anchor is a real test FUNCTION name that appears on a passing run; file names
                   # never do. Both groups are required in either layout.
                   "required_passed_events": CORE_ANCHORS + APPSUPPORT_ANCHORS,
@@ -218,7 +224,7 @@ jobs:
                   ],
               },
               "build-dev-app": {"kind": "plain"},
-              "packaging": {"kind": "unittest", "floor": 10},
+              "packaging": {"kind": "unittest", "floor": 18},
           }
 
           def read_streams(receipts: Path, gate: str) -> list[tuple[str, str]]:
@@ -578,7 +584,7 @@ jobs:
             python3 scripts/build-dev-app.py \
             --scratch-root "$RUNNER_TEMP/dev-app" --configuration debug
 
-      - name: Packaging checks (all ten)
+      - name: Packaging checks
         shell: bash
         env:
           RECEIPTS: ${{ runner.temp }}/receipts

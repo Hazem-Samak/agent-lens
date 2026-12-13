@@ -365,7 +365,9 @@ public struct MainWindow: View {
     // MARK: - Action lifetime management
 
     private func runAction(_ perform: @escaping @MainActor () async -> Void) {
-        guard activeActionTask == nil, !model.isBusy else { return }
+        // A Terminal-link publication or removal owns the filesystem for its duration, so no action
+        // starts beside it — the same rule the toolbar and the menu bar present.
+        guard activeActionTask == nil, !model.isBusy, !model.isCLILinkWorking else { return }
         let task = Task { @MainActor in
             defer {
                 activeActionTask = nil
@@ -496,7 +498,7 @@ public struct MainWindow: View {
     private var commandActions: AppCommandActions {
         let presentation = model.selectedEntry.map { ManagementPresentation(entry: $0) }
         return AppCommandActions(
-            isBusy: model.isBusy,
+            isBusy: model.isBusy || model.isCLILinkWorking,
             isSheetPresented: model.isUpdateSheetPresented || model.isUninstallSheetPresented,
             updateAffordanceIsPrepare: presentation?.update.isPrepare ?? false,
             uninstallAffordanceIsPrepare: presentation?.uninstall.isPrepare ?? false,
@@ -849,7 +851,7 @@ public struct MainWindow: View {
             } label: {
                 Label("Rescan", systemImage: "arrow.clockwise")
             }
-            .disabled(model.isBusy)
+            .disabled(!model.admitsInventoryAction)
             .help("Rescan login-shell environment and local tools")
 
             Button {
@@ -859,7 +861,7 @@ public struct MainWindow: View {
             } label: {
                 Label("Check Updates", systemImage: "arrow.triangle.2.circlepath")
             }
-            .disabled(model.isBusy)
+            .disabled(!model.admitsInventoryAction)
             .help("Check for updates using cached metadata when valid")
 
             Button {
@@ -869,7 +871,7 @@ public struct MainWindow: View {
             } label: {
                 Label("Refresh Updates", systemImage: "arrow.clockwise.circle")
             }
-            .disabled(model.isBusy)
+            .disabled(!model.admitsInventoryAction)
             .help("Bypass cache and refresh update metadata")
         }
     }

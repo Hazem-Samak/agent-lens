@@ -165,8 +165,10 @@ Run from the repository root with both Agent Lens test overrides unset:
 
 ```sh
 env -u AGENT_LENS_TEST_SCRATCH -u AGENT_LENS_TEST_PRODUCTS swift build
-env -u AGENT_LENS_TEST_SCRATCH -u AGENT_LENS_TEST_PRODUCTS swift test --no-parallel
+env -u AGENT_LENS_TEST_SCRATCH -u AGENT_LENS_TEST_PRODUCTS -u CFFIXED_USER_HOME swift test --no-parallel
 python3 scripts/check-core-ui-imports.py
+python3 scripts/check-core-ui-imports.py --source-root Sources/AgentLensAppSupport
+python3 Tests/Packaging/test_build_dev_app_accessor.py
 python3 Tests/Packaging/test_core_ui_imports.py
 python3 scripts/build-dev-app.py --scratch-root <fresh-root> --configuration debug
 python3 Tests/Packaging/test_dev_app_bundle.py --app <fresh-root>/AgentLensApp-debug.app
@@ -175,12 +177,16 @@ python3 Tests/Packaging/test_dev_app_bundle.py --app <fresh-root>/AgentLensApp-d
 `--no-parallel` keeps the real-process timing bounds meaningful. The full suite must report zero
 skips and zero failures. Use a fresh scratch root outside the repository and protected roots.
 
+For the full Swift suite, leave `CFFIXED_USER_HOME` unset. CLI integration tests launch minimal-environment children that drop this variable. A parent-only override can direct the cache sandbox rule to the wrong home. Use disposable HOME, ZDOTDIR, temporary directories and build caches. Check that the parent and minimal child resolve the same denied cache location. For direct app and packaging probes, set the disposable Foundation home on the launched processes too. See the [isolation correction](../walkthroughs/M17-acceptance.md#baseline-isolation-correction).
+
+For changes to CLI linking, test the real relocated app with a disposable login PATH. Verify the displayed destination, identical direct and linked offline output, collision refusal, removal after restart and preservation of a replacement link. Never use a personal installation as a fixture.
+
 **Command Line Tools-only workstations.** If `swift test` fails before any test with
 `TestingMacros … plugin not found`, rerun the same command once with the invocation-local
 workaround below and record **both** runs:
 
 ```sh
-swift test --no-parallel \
+env -u AGENT_LENS_TEST_SCRATCH -u AGENT_LENS_TEST_PRODUCTS -u CFFIXED_USER_HOME swift test --no-parallel \
   -Xswiftc -plugin-path \
   -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing
 ```

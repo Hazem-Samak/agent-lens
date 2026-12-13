@@ -54,8 +54,8 @@ The app diagnoses first and manages second. It is not a generic package manager,
 | M13 | Complete Homebrew management | Delivered to `main` at `37bf2f4` (PR #4, 2026-11-27) |
 | M14 | Python tool support | Delivered to `main` at `24e3254` (PR #5, 2026-12-03). Hosted CI [run 47121240808](https://github.com/Hazem-Samak/agent-lens/actions/runs/47121240808) passed at that SHA |
 | M15 | Cargo tool support | Closed after feasibility; Cargo support deferred, not delivered |
-| M16 | Cached launch, menu bar, and opt-in refresh | Technically accepted on `codex/m16-retention` on 2026-12-12; pull request #7 is open against `main` and is not merged. Delivery to `main` and any release remain a separate owner decision. The 300 ms first saved-summary draw target was not met. [Acceptance](walkthroughs/M16-acceptance.md) |
-| M17 | Feature-complete unsigned app with retention and companion CLI | Release-engineering entry point |
+| M16 | Cached launch, menu bar, and opt-in refresh | Delivered to `main` via #7 on 2026-12-13 (`d467d33`). The 300 ms first saved-summary draw target was not met. [Acceptance](walkthroughs/M16-acceptance.md) |
+| M17 | Bundled CLI and opt-in Terminal link | [Branch acceptance record](walkthroughs/M17-acceptance.md). Owner merge decision pending. |
 | M18 | Clean release candidate | Requires every advertised capability measured |
 | M19 | Signed public distribution and app self-update | Full scoped finish line |
 
@@ -164,7 +164,7 @@ accepted npm Update and Uninstall.
 
 ### M16 — cached launch, menu bar, and opt-in refresh
 
-**Status:** Technically accepted on `codex/m16-retention`. Pull request #7 is open against `main` and is not merged; delivery to `main` and any release remain a separate owner decision. The branch contains the implementation and [acceptance evidence](walkthroughs/M16-acceptance.md). The measured first saved-summary draw was 257.8–316.9 ms over six instrumented launches, so the sub-300 ms target below was **not met**; the owner accepted the milestone with that miss disclosed rather than with the endpoint weakened.
+**Status:** Delivered to `main` via PR #7 on 2026-12-13 (`d467d33`). See the [acceptance evidence](walkthroughs/M16-acceptance.md). The measured first saved-summary draw was 257.8–316.9 ms over six instrumented launches, so the sub-300 ms target below was **not met**; the owner accepted the milestone with that miss disclosed rather than with the endpoint weakened.
 
 **User result:** useful dated inventory appears immediately on relaunch, and a lightweight menu-bar item surfaces known updates/conflicts.
 
@@ -289,4 +289,4 @@ Pip and pipx support provides read-only diagnostics and guidance. The CLI expose
 and has no mutation verb (D-022). The observed standalone `hermes` wrapper remains informational
 because it lacks a uv receipt. PyPI queries require affirmative public-index evidence. Any release
 remains a separate owner decision. The owner closed M15 after [feasibility](walkthroughs/M15-A-evidence/report.md)
-with Cargo support deferred. [M16](#m16--cached-launch-menu-bar-and-opt-in-refresh) is technically accepted on `codex/m16-retention`; pull request #7 is open against `main` and is not merged. Delivery to `main` and any release remain a separate owner decision. The next product milestone is [M17](#m17--bundled-cli-and-opt-in-installation), which bundles the CLI and gives users an opt-in way to run it from Terminal.
+with Cargo support deferred. [M16](#m16--cached-launch-menu-bar-and-opt-in-refresh) is delivered. [PR #7](https://github.com/Hazem-Samak/agent-lens/pull/7) merged into `main` on 2026-12-13 at `d467d33` (head `3bdc112`). Hosted [CI](https://github.com/Hazem-Samak/agent-lens/actions/runs/49099871354) passed on that merge. No release was authorized. [M17](#m17--bundled-cli-and-opt-in-installation) is on `codex/m17-bundled-cli`. See the [phase plan](briefs/M17-plan.md) and [independent evidence](walkthroughs/M17-acceptance.md). Verify CI at the exact PR head, then wait for the owner's merge decision. M18 and public distribution require separate authorization.

@@ -1,9 +1,10 @@
-// SettingsView — M12-B read-only Settings destination (R7).
+// SettingsView — the Settings destination (M12-B R7, extended by M17 §C).
 //
-// Settings controls only delivered features, and M12 delivers no preference: appearance follows
-// the system and nothing here can be flipped. Every statement is a published fact (catalogue
-// counts, the degraded-environment observation) or an explicit absence. There is no Toggle, no
-// preference write, and no second SwiftUI Settings scene.
+// Every section states a published fact (catalogue counts, the degraded-environment observation,
+// the recorded Terminal link) or an explicit delivered control. The two `@AppStorage` toggles are the
+// only preference writes, and the Terminal section is the only place a link can be installed or
+// removed — and only from its own explicit buttons. There is no second SwiftUI Settings scene, no
+// launch-time effect, and no shell configuration is ever read or edited here.
 
 import SwiftUI
 import AgentLensAppSupport
@@ -21,6 +22,10 @@ public struct SettingsView: View {
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
+                terminalSection
+
+                Divider()
+
                 catalogueSection
 
                 Divider()
@@ -42,15 +47,19 @@ public struct SettingsView: View {
                 Divider()
 
                 environmentSection
-
-                Divider()
-
-                absentFeaturesSection
             }
             .padding(24)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .navigationTitle("Settings")
+    }
+
+    // MARK: Terminal
+
+    /// The opt-in command-line link. The section reads its state from the shared view model, which
+    /// binds it to the one session environment the inventory uses; nothing here runs on launch.
+    private var terminalSection: some View {
+        CLILinkSettingsView(model: model)
     }
 
     // MARK: Catalogue
@@ -183,19 +192,5 @@ public struct SettingsView: View {
             Text("The window follows the system appearance.")
                 .font(.subheadline)
         }
-    }
-
-    // MARK: Explicit absences
-
-    private var absentFeaturesSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("What Agent Lens Does Not Do")
-                .font(.headline)
-                .accessibilityAddTraits(.isHeader)
-            Text("Agent Lens does not install a command-line tool for you.")
-        }
-        .font(.subheadline)
-        .foregroundColor(.secondary)
-        .fixedSize(horizontal: false, vertical: true)
     }
 }

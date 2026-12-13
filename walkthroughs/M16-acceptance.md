@@ -60,4 +60,8 @@ A two-axis review of the pull-request candidate (Standards and Spec) ran before 
 
 **Uncovered requirement.** The native status-item menu was NOT re-walked after the update-answer coverage rule changed, so the menu wording observed in the M16-C section — "unchecked updates" — applies to the pre-correction build. The corrected rule reports "0 updates" for that same fixture, because its one installed tool was answered and its absent catalogue entries were never unanswered. The corrected rule is covered by unit tests; the native rendering of the corrected summary is the precise requirement left uncovered, and no native claim is made for it here.
 
-M16 is technically accepted on `codex/m16-retention`; pull request #7 is open against `main` and is not merged. Delivery to `main` and any release remain a separate owner decision. M17 is the next product milestone.
+## Delivery — 2026-12-13
+
+After the measured candidate, `3bdc1125308130b4116f604adbf1224737f774b8` preserved incomplete-check history across later changes to live facts and made reopen wait for cancelled startup work before resuming a single scan. Regression tests cover both changes and cancellation during that wait. The measurements and counts above belong to their stated candidates, not a new native run.
+
+[PR #7](https://github.com/Hazem-Samak/agent-lens/pull/7) merged into `main` on 2026-12-13 at `d467d33` (head `3bdc112`). Hosted [CI](https://github.com/Hazem-Samak/agent-lens/actions/runs/49099871354) passed on that merge. No release was authorized. The merge tree matches the final branch head. The timing miss and native menu coverage gap above remain on record.

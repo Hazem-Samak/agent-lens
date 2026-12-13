@@ -33,7 +33,31 @@ M8 adds **Copy Path** and **Reveal in Finder** for the selected executable entry
 
 M9 adds category/declared-package/official-link metadata, explicit **Verify Installation** for supported npm-global/Homebrew-formula layouts, and **Canonical Installation Versions** in Diagnostics. Separate copies keep their own versions; aliases share one observation. Source hints and package declarations are not ownership proof. Verification can return a neutral Unknown and does not enable Update or Uninstall. See the [M9 acceptance record](walkthroughs/M9-verified-installations.md).
 
-This is still a locally built, unsigned development app: no Agent Lens installer, DMG, Homebrew cask, notarized release or app updater is available yet. Building/opening it does not install the companion CLI globally. From this repository, use `swift run agent-lens scan --offline` or invoke a built `agent-lens` binary by its absolute path.
+This unsigned development app includes the real `agent-lens` executable in `Contents/MacOS`. Building or opening the app leaves your PATH unchanged. There is no signed installer, DMG, Homebrew cask or app updater yet.
+
+## Use the bundled CLI in Terminal
+
+For a one-time scan, run the bundled executable directly. Adjust the path if you moved the app.
+
+```sh
+"$app_root/dev-app/AgentLensApp-debug.app/Contents/MacOS/agent-lens" scan --offline
+```
+
+To use the shorter command, put the app where you plan to keep it first. A link into a temporary build directory breaks if that directory is cleaned up.
+
+1. Open **Settings → Terminal**. Review **Link path** and **Target**, then choose **Install Command-Line Link**. Agent Lens creates one command link without editing shell startup files or asking for administrator privileges.
+2. In a new Terminal window, run `command -v agent-lens`. Check that it prints the link path you approved. If the result differs, inspect your shell's PATH and aliases before running the command.
+3. Run `agent-lens scan --offline`. This reads the same bundled catalogue as the app. Rescan in the app to compare live results from the same login environment.
+
+**No destination available?** Agent Lens looks for an existing directory on the captured login PATH that you own, can search and write to, and that other users cannot write to. Choose a real directory on the same volume as your Application Support folder. A symlinked bin directory or a failed shell capture cannot authorize installation. If needed, set up a personal bin directory in your shell yourself, then choose **Rescan**. **Check Link Status** checks the filesystem using the current session's PATH.
+
+**Already exists?** Any existing `agent-lens` entry on PATH blocks installation, including a dangling link or a link to the same app. Agent Lens leaves it alone. Check who manages that entry before changing it. You can keep it and use the full bundled path instead.
+
+**Moving or deleting the app?** Choose **Remove Command-Line Link** first and wait for completion. Only the verified link and its ownership files are removed. Moving the app first can leave the old link dangling. Open the moved app, remove the recorded link explicitly, then install a new link if desired. Deleting the app does not run an uninstaller.
+
+Agent Lens keeps a receipt and a second name for the same symlink under `~/Library/Application Support/AgentLens/CLILink/`. Clearing cached metadata leaves these intact. A replacement link has a different identity even if it points to the same target. If proof is missing, inconsistent or interrupted, Agent Lens refuses automatic repair or removal. Review the paths in Settings and preserve any reported recovery file. Avoid deleting the whole folder. See the [M17 checks and limitations](walkthroughs/M17-acceptance.md).
+
+From a checkout, `swift run agent-lens scan --offline` remains available without a link.
 
 ## Saved inventory and background checks
 
@@ -231,9 +255,11 @@ tools/managers and must not change installed tools or the real Agent Lens cache.
 
 ```sh
 python3 scripts/check-core-ui-imports.py        # D-002: no SwiftUI/AppKit imports in AgentLensCore
+python3 scripts/check-core-ui-imports.py --source-root Sources/AgentLensAppSupport
+python3 Tests/Packaging/test_build_dev_app_accessor.py
 python3 Tests/Packaging/test_core_ui_imports.py # behavioral fixtures for that guard
 swift build
-swift test --no-parallel                        # inherits TMPDIR; leave both overrides unset
+env -u CFFIXED_USER_HOME swift test --no-parallel  # inherit TMPDIR, leave both test overrides unset
 python3 scripts/build-dev-app.py --scratch-root <fresh-root> --configuration debug
 python3 Tests/Packaging/test_dev_app_bundle.py --app <fresh-root>/AgentLensApp-debug.app
 ```
@@ -250,6 +276,10 @@ capture, run the full suite both normally and from a controlling terminal; the t
 baseline repair evidence is in [M10-C-R1](walkthroughs/M10-C-R1-baseline-repair.md).
 
 ### Default TMPDIR and the two overrides
+
+Leave `CFFIXED_USER_HOME` unset for the Swift suite. The CLI integration tests drop it in their
+child processes. A parent-only override can cause the sandbox to protect the wrong cache.
+See the [test isolation guidance](docs/CONTRIBUTING.md) before running these checks.
 
 With `AGENT_LENS_TEST_SCRATCH` unset (or empty) the fixtures use the inherited `TMPDIR`. With neither
 set they fail closed. An explicit scratch root is an operator-authorized base for new uniquely named
@@ -274,7 +304,7 @@ guarantee about the personal cache. The two-run `--check-updates` test is indire
 The build, tests and packaging job in `.github/workflows/ci.yml` runs on `macos-15` with `DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer`,
 no caches, no dependency install, read-only permissions and a 30-minute budget. It builds, runs the
 guard and its fixtures, an early isolation capacity gate, the full suite with `--no-parallel`, the debug app
-build and all ten packaging checks. The `macos-15` label is a mutable image: the job records the observed
+build and all 18 packaging checks. The `macos-15` label is a mutable image: the job records the observed
 versions rather than assuming them. Requiring the check in branch protection is a separate
 repository-settings action and is not covered here.
 
@@ -282,13 +312,12 @@ Each of those seven gates runs through a runner-temp helper that keeps the produ
 stderr in separate receipts, records the producer exit verbatim, and then runs a generated count
 verifier that writes a per-gate metrics JSON. The step's effective exit is the producer's nonzero exit
 unchanged, otherwise the verifier's exit, so a producer failure and a count-verification failure stay
-distinguishable. The verifier fails a gate on absent, zero, under-floor or actually-skipped results: the
-full suite accepts either one combined Swift Testing summary with at least 1,047 tests, or two
-component summaries satisfying the configured Core/AppSupport floors (863 and 184) and total.
-These floors match the full local M14-H run. Required named
-registry/schema/query tests must appear as passed events; combined mode additionally checks target
-anchor groups. The isolation gate requires at least one case; guard fixtures require their declared
-floor; packaging requires all ten. XCTest's `Executed 0 tests` wrapper is not counted as Swift
+distinguishable. The M17 thresholds come from the full local run. The verifier accepts either a
+combined Swift Testing summary with at least 1,186 tests or two component summaries meeting
+both the Core and AppSupport minimums (875 and 311) and the same overall minimum. Both layouts
+require named tests for the registry, schema, queries, login shell, link replacement and Settings
+status to pass. The isolation gate requires at least one case, the guard requires 21 fixtures
+and packaging requires 18 tests. XCTest's `Executed 0 tests` wrapper is not counted as Swift
 Testing cases. Failed events, skips and contradictory summaries fail verification.
 
 Two component summaries are matched to floors by count, not emission order; they are not attributed
