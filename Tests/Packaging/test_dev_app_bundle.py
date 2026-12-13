@@ -11,8 +11,10 @@ import os
 import pathlib
 import plistlib
 import re
+import shlex
 import shutil
 import subprocess
+import tempfile
 import unittest
 
 APP_PATH = None
@@ -873,22 +875,52 @@ class DevAppBundlePackagingTests(unittest.TestCase):
 
     # M17 — the bundled CLI
 
+    def isolation_parent(self) -> pathlib.Path:
+        """The parent for a disposable isolation root: never inside the invoking home.
+
+        `assert_isolated_fixture_scan` bans the real home path from stdout unconditionally, and on
+        the hosted runner the packaging directory (a derived-data path) is itself under that home,
+        so a fixture directory created there would print the banned prefix as soon as a fixture
+        tool is found. `/private/tmp` is the literal, unlinked system scratch root on macOS:
+        outside every user home, so a fixture path is reported in exactly one form.
+        """
+        home = pathlib.Path.home().resolve()
+        packaging = self.packaging_dir.resolve()
+        if packaging == home or home in packaging.parents:
+            return pathlib.Path("/private/tmp")
+        return self.packaging_dir
+
     def make_cli_isolation(self, name: str = "cli-isolation", deny_build_tree: bool = True) -> dict:
-        """A fresh disposable cwd, home, zsh startup configuration and fixture-only PATH.
+        """A fresh disposable cwd, home, zsh AND bash startup configuration, fixture-only PATH.
 
         Every path contains a space so symlink and relocation handling cannot rely on a
         space-free layout. `CFFIXED_USER_HOME` is set because Foundation's `NSHomeDirectory()`
         (used to expand declared `~` search roots) honours it, which keeps the real user home out
         of the scan. No real user directory, shell profile or manager is consulted or written.
 
+        The startup configuration covers both shell families the production resolver can observe:
+        MEASURED on the hosted runner, its password database selects `/bin/bash`, so a
+        `.zshrc`-only fixture kept the real login-shell PATH and no fixture tool was reachable.
+        `.zprofile`, `.zshrc` and `.bash_profile` therefore carry one identical POSIX payload, and
+        `test_12` reads the exported PATH back out of both shells.
+
+        Each call gets its own unique `TemporaryDirectory`, removed by exactly one owner at
+        teardown, so a repeated name can never alias another run's fixtures. That directory is
+        created outside the invoking home whenever the packaging directory is under it — see
+        `isolation_parent`.
+
         `deny_build_tree=False` writes an allow-everything profile. That variant proves the
         packaged CLI needs no inaccessibility to fail closed: with every build product readable
         and a debug resource override naming one of them, a damaged app payload must still be a
         clean refusal, so no build-tree registry can stand in for the packaged one.
         """
-        iso = self.packaging_dir / name
-        if iso.exists():
-            shutil.rmtree(iso)
+        # A unique directory per call, with a leading-space-free name plus a guaranteed space in
+        # the prefix, so every fixture path below contains one.
+        temporary = tempfile.TemporaryDirectory(
+            prefix=f"{name} ", dir=str(self.isolation_parent())
+        )
+        self.addCleanup(temporary.cleanup)
+        iso = pathlib.Path(temporary.name)
         paths = {
             "home": iso / "disposable home",
             "cwd": iso / "disposable cwd",
@@ -907,12 +939,14 @@ class DevAppBundlePackagingTests(unittest.TestCase):
         fixture_codex.write_text("#!/bin/sh\nprintf 'codex 9.9.9\\n'\n", encoding="utf-8")
         fixture_codex.chmod(0o755)
 
-        # zsh reads .zprofile (login) and .zshrc (interactive) from the disposable HOME. Both set
-        # PATH to the fixture directory alone, after /etc/zprofile's path_helper.
-        for profile in [".zprofile", ".zshrc"]:
-            (paths["home"] / profile).write_text(
-                f'export PATH="{paths["bin"]}"\n', encoding="utf-8"
-            )
+        # zsh reads .zprofile (login) and .zshrc (interactive) from the disposable HOME; a login
+        # bash reads .bash_profile. One identical POSIX payload sets PATH to the fixture directory
+        # ALONE — after /etc/zprofile's path_helper and after any /etc/profile path setup — so
+        # neither shell keeps or appends the real login-shell PATH. `shlex.quote` keeps the
+        # space-containing fixture path a single safely quoted word.
+        payload = f'export PATH={shlex.quote(str(paths["bin"]))}\n'
+        for profile in [".zprofile", ".zshrc", ".bash_profile"]:
+            (paths["home"] / profile).write_text(payload, encoding="utf-8")
 
         # The relocation must be readable with the build tree and the repository denied, so
         # neither the SwiftPM products nor any source copy can stand in for the packaged payload.
@@ -1132,6 +1166,33 @@ class DevAppBundlePackagingTests(unittest.TestCase):
         # Prove the denial is real before trusting it as evidence: the same build-tree file is
         # readable outside the profile and refused inside it.
         self.assert_build_tree_denial_is_real(iso)
+
+        # Control: the fixture HOME must CLOSE the PATH for both shell families the production
+        # resolver can select. The hosted runner's password database selects `/bin/bash`, where a
+        # `.zshrc`-only fixture left the real login-shell PATH in place and no fixture tool was
+        # reachable. Each shell is invoked directly (no `$SHELL` override) as a login + interactive
+        # shell with the fixture HOME/ZDOTDIR/cwd under the same profile, and must report EXACTLY
+        # the fixture bin directory: a prefix match would accept the closed fixture PATH with an
+        # inherited suffix appended, which is the defect this control exists to catch.
+        for shell in ("/bin/bash", "/bin/zsh"):
+            probe = subprocess.run(
+                ["sandbox-exec", "-f", str(iso["sandbox"]), shell, "-l", "-i", "+m", "-c",
+                 'printf "%s\\n" "$PATH"'],
+                cwd=str(iso["cwd"]),
+                env=self.cli_environment(iso),
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            self.assertEqual(
+                probe.returncode, 0,
+                f"{shell} login+interactive fixture shell failed: {probe.stderr}",
+            )
+            self.assertEqual(
+                probe.stdout, f'{iso["bin"]}\n',
+                f"{shell} must export exactly the closed fixture PATH, never an inherited "
+                f"login-shell PATH: {probe.stdout!r}",
+            )
 
         relocated = self.cli_relocated_copy("Agent Lens Packaged Copy")
         self.assertIn(" ", str(relocated), "The relocated app path must contain a space")

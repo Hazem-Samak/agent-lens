@@ -162,3 +162,7 @@ The verifier passed independent replay. Change only the step name from “Packag
 ### Hosted correction — Swift Testing
 
 At `98f816264dc55da1a0ccb3b61ed457ba40f5e09a` rename only the two local bindings shadowing the refusal helper and their uses in Tests/AgentLensAppSupportTests/CLILinkServiceTests.swift. Keep every assertion, test name, production file and workflow unchanged. Astra compares the byte changes, reruns the serial suite and verifies hosted results on the new head.
+
+### Hosted correction — Packaging fixture portability
+
+On `a5734f1ed14e3e7e75c452e98744044dae43e516`, limit changes to Tests/Packaging/test_dev_app_bundle.py. Use the same safely quoted, fixture-only PATH for the disposable Bash and zsh login files. In the existing direct relocation test, prove that each shell exports exactly that PATH. Keep the disposable CLI fixture outside the invoking home even when the runner builds under that home. Preserve the home-leak assertion, sandbox denials, all 18 tests, production resolver and CI floors. Astra reruns both home layouts.
