@@ -10,6 +10,9 @@ Execution update: 2026-11-27. M13 is delivered to `main` by [PR #4](https://gith
 
 Execution update: 2026-12-04. M14 is delivered to `main` by [PR #5](https://github.com/Hazem-Samak/agent-lens/pull/5) at `24e3254` (2026-12-03); hosted CI [run 47121240808](https://github.com/Hazem-Samak/agent-lens/actions/runs/47121240808) passed at that SHA. Both jobs succeeded: macOS build, tests and packaging, and the hosted real-uv headless Python acceptance. M14-A through M14-H are on that merge. The merged milestone head is `1a82fea`. G's independent disposable evidence observed 1,046 Swift tests (862 Core + 184 AppSupport), 10 packaging checks, 124/124 Python fixture checks and 95/95 Swift host checks, four real uv mutations at exit 0, and zero upstream index connections. `aider` and `hermes` carry the two separately authorized uv grants beside their existing Homebrew grants; pip stays read-only and the CLI stays mutation-free. The milestone branch `milestone/m14-python` is fully contained in `origin/main` and is removed locally and on origin at the close of this delivery. No public release is authorized. M14 delivery did not authorize M15 (Cargo tool support). See the current M15 status below.
 
+
+Execution update: 2026-12-16. The current `main` head `c1dfcea` is green on hosted CI: [run 49803511303](https://github.com/Hazem-Samak/agent-lens/actions/runs/49803511303) attempt 2, both jobs successful — attempt 1 failed only because GitHub could not allocate macOS runners and no job started. M18 is now planned: the [phase plan](briefs/M18-plan.md) is frozen on `codex/m18-release-candidate` and requires a readiness check followed by seven sequential phases (A optimized standalone build, B everyday installation on a clean account, C1 catalogue and read-only checks, C2 operation safety, D native workflow with accessibility and startup performance, E user documentation, notices and dependency inventory, F combined acceptance and delivery). Two owner scope rulings shape it: the candidate is Apple Silicon (arm64) only (D-026), and macOS 14 is declared as the minimum but cannot be exercised in this milestone because no macOS 14 environment exists, so it is disclosed and carried to M19 (D-027). The M16 timing miss and the M16 native menu-wording gap are M18 obligations. Implementation, PR, merge and release await separate authorization.
+
 This revision supersedes the previous **future execution order**, not completed work or acceptance evidence. M0–M9 remain delivered as recorded; M10-A/B/C/D were accepted on `codex/m10-npm-management` and are delivered to `main`. Accepted M10-B implementation is `72ffb1e`; M10-C is `fff287d`; M10-D is `308b7d2`, with R2 corrections on the merged head. PR #1 was merged on 2026-11-08 at merge commit `65f7a82` after the owner-authorized R2 corrections and two self-reviews; hosted CI passed at that exact SHA. The merge is recorded on PR #1 and in the repository history. See [M10-B acceptance](walkthroughs/M10-B-acceptance.md) and [M10-C acceptance](walkthroughs/M10-C-implementation.md).
 
 Authority: [product scope](AGENT_LENS_SCOPE.md), [settled decisions](DECISIONS.md), and [milestone status](briefs/README.md). Historical briefs and walkthroughs are immutable evidence; this file is the living plan.
@@ -193,16 +196,18 @@ accepted npm Update and Uninstall.
 
 ### M18 — release candidate and everyday installation
 
+**Status:** Planned — [phase plan](briefs/M18-plan.md) frozen 2026-12-16. Implementation has not started. Owner scope rulings: Apple Silicon (arm64) only (D-026); macOS 14 declared as the minimum but not exercised in this milestone (D-027).
+
 **User result:** a release-built app can be copied to Applications and used without the source checkout or special environment variables.
 
 - Run clean CI, relocation, absence-of-repository, packaging, operation-safety, catalogue/capability, and accessibility checks. Fix release-affecting warnings rather than masking them.
-- Exercise macOS 14 and other supported versions/architectures actually distributed. Do not claim Intel support from an arm64-only run.
+- Verify the arm64 candidate on macOS 27.3. Carry native macOS 14 verification to M19 under D-027. Do not claim Intel support.
 - Produce user instructions, screenshots, troubleshooting, privacy/safety documentation, contributor guide, selected license, notices, and dependency inventory if applicable.
 - Rerun the complete native workflow, including the M8/M12 keyboard requirement, on the release candidate.
 
 **Depends on:** M9–M17 accepted evidence.
 
-**Acceptance:** on a clean test account without source/build-path access: copy to Applications → Finder/Spotlight launch → scan/diagnose → disposable supported operation → quit/relaunch → optional CLI. Every advertised capability has evidence and no hidden unchecked gate remains.
+**Acceptance:** on a clean test account without source/build-path access: copy to Applications → Finder launch → scan/diagnose → quit/relaunch. Check Spotlight separately and disclose an indexing timeout. Verify a disposable supported operation and optional CLI link in a separate isolated launch of the same release artifact. Every advertised capability has evidence and no hidden unchecked gate remains.
 
 ### M19 — signed public distribution and app self-updates
 
@@ -215,7 +220,7 @@ accepted npm Update and Uninstall.
 
 **Depends on:** M18 plus credentials, license, and publication destinations.
 
-**Acceptance:** quarantined clean-Mac installation passes signature/notarization/stapling and launches without disabling Gatekeeper; both public channels work; signed upgrade succeeds; tampered metadata/artifacts are rejected; interrupted updates recover. Rerun applicable M18 regression gates on the final signed candidate.
+**Acceptance:** quarantined clean-Mac installation passes signature/notarization/stapling and launches without disabling Gatekeeper; both public channels work; signed upgrade succeeds; tampered metadata/artifacts are rejected; interrupted updates recover. Exercise the declared macOS 14 minimum deferred by D-027 and rerun applicable M18 regression gates on the final signed candidate.
 
 ## 5. Lean operating protocol for a non-coder and agents
 

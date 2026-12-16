@@ -294,6 +294,7 @@ Record each milestone result here. Include the T3 Code build string so a regress
 | M15 — Cargo feasibility closeout | 2026-12-06 | **Owner closed after A; Cargo support deferred, not delivered.** No official Cargo distribution evidenced for the 14 bundled tools in the channels checked. | n/a — Pi through Rex | [Evidence and independent reviews](walkthroughs/M15-A-evidence/review.md), two coordinator replays with 103 checks each. No product changes or Cargo grants. M16 is next; a future Cargo effort needs a named tool and evidence of an official Cargo install. |
 | M16 — Cached launch, menu bar, and opt-in refresh | 2026-12-12 | **Delivered.** [PR #7](https://github.com/Hazem-Samak/agent-lens/pull/7) merged into `main` on 2026-12-13 at `d467d33` (head `3bdc112`). Hosted [CI](https://github.com/Hazem-Samak/agent-lens/actions/runs/49099871354) passed on that merge. No release was authorized. 1,099 Swift tests, 21 guard fixtures and 10 packaging checks passed at `36747a5af5d7ca17d4d4b1f0295d75c82b2a7010`. The 300 ms saved-summary draw target was **not met** (257.8–316.9 ms over six samples); the miss is disclosed and was accepted with the disclosure, not with a weakened endpoint. Native fixture verified saved-to-live launch, menu-bar close/reopen, opt-in, and quit. | Codex desktop, Swift 6.4.2, macOS 27.2.1 arm64 | Sole implementer Luna 6 max. Codex planned, reviewed and reran acceptance. [Evidence and timing](walkthroughs/M16-acceptance.md). |
 | M17 — Bundled CLI and optional Terminal link | 2026-12-13 | **Delivered.** [PR #8](https://github.com/Hazem-Samak/agent-lens/pull/8) merged into `main` on 2026-12-13 at `5c87281` (head `f0f9b1e`); hosted CI [run 49158941663](https://github.com/Hazem-Samak/agent-lens/actions/runs/49158941663) both jobs successful. Candidate `82b0b49`: the packaged CLI reads the registry from its physical app; Settings can publish an exclusive link and remove it only with verified proof. | T3 Code, Swift 6.4.2, macOS 27.2.1 arm64 | Pi DeepSeek V4.1 Flash 1017 at max implemented. Astra planned, reviewed and verified. [Evidence and limitations](walkthroughs/M17-acceptance.md). |
+| M18 — Release candidate and everyday installation | 2026-12-16 | **Planned.** Plan frozen for branch delivery. Implementation has not started. | T3 Code Nightly `0.1.17-nightly.20261216.6316`; execution coordinator to be recorded at authorization; Swift 6.4.4 / swift-driver 1.168.6, macOS 27.3 (26C62) arm64 | [Plan](briefs/M18-plan.md). Readiness check followed by seven sequential phases — release build, everyday installation, catalogue checks, operation safety, native workflow with accessibility and startup performance, documentation and notices, combined acceptance and delivery. Owner rulings D-026 (arm64 only) and D-027 (macOS 14 declared, not exercised here). Implementer when authorized: River DeepSeek V4.1 Flash 1214 at max thinking via Pi. No product change, no PR, no merge, no release. |
 
 ## M10-D — acceptance (2026-11-08)
 
@@ -916,3 +917,69 @@ they were written.
 `milestone/m14-python` (`1a82fea`) is fully contained in `origin/main`. It is removed locally and
 on origin at the close of this delivery. After that removal, `origin` keeps `main` only. The M11,
 M12, and M13 milestone branches were already deleted. No public release is authorized.
+
+
+## M18 — plan revision and owner scope decisions (2026-12-16)
+
+M17 is delivered to `main` and hosted CI is green on the main branch base. The M18 phase plan is
+frozen at [briefs/M18-plan.md](briefs/M18-plan.md) on base
+`c1dfceae6287a70bdca255b7cdfdf59943b6e93f` on branch `codex/m18-release-candidate`. The
+coordinator designated at authorization owns the briefs, the independent acceptance and the
+Git delivery; the sole product implementer, when implementation is authorized, is
+`river/deepseek-ai/DeepSeek-V4.1-Flash-1214` with `thinking: max` dispatched as a Pi subagent
+(owner instruction, 2026-12-16).
+
+Hosted CI on this base is green: [run 49803511303](https://github.com/Hazem-Samak/agent-lens/actions/runs/49803511303)
+attempt 2, both jobs successful. Attempt 1 failed only because GitHub could not allocate macOS
+runners — neither job started, and no code failure was demonstrated.
+
+After readiness checks, seven phases run sequentially on one branch — A optimized standalone build, B everyday installation
+on a clean account, C1 catalogue and read-only checks, C2 operation safety, D native workflow,
+accessibility and startup performance, E user documentation, notices and dependency inventory, F
+combined acceptance and delivery. The M16 timing miss (300 ms saved-summary draw) and the M16
+native menu-wording gap are M18 obligations, not deferred history. The M17 leftovers (a real disk
+flush failure never forced, and a quit during the short filesystem change not joined by the window
+termination gate) are carried into the acceptance record as known limits. No product change, no
+branch, no PR, no merge and no release are authorized by this note.
+
+**Review history.** [GLM 5.3](walkthroughs/M18-plan-review-glm53.md) requested changes to evidence binding, instrumentation and CLI eligibility. [Gemini 4 Hydrogen](walkthroughs/M18-plan-review-gemini4hydrogen.md) requested rework, including restoration of the D and E acceptance text, cask coverage and isolation. [Grok 4.7](walkthroughs/M18-plan-review-grok47.md) requested changes including separate clean-account and controlled fixture launches and a fresh release rebuild. Their records describe earlier revisions.
+
+**Astra’s revision.** Require preflight, separate C1 and C2 matrices, seven tool-manager pairs and 14 successful operation lifecycles. Bind results to source and bundle manifests, repeat relocation on the final build and distinguish manager and script traffic from app requests. Compare each clipboard result to its own expected path and apply the strict sub-300 ms target. Record actual first-open behavior and treat an indexing timeout as unverified Spotlight coverage with Finder evidence required. The owner authorized plan delivery only. Implementation remains pending.
+
+## D-026 — M18 release candidate is Apple Silicon (arm64) only
+
+**Status:** settled 2026-12-16 (owner decision, M18 planning).
+**Source:** [roadmap](ROADMAP.md#m18--release-candidate-and-everyday-installation) — "Do not
+claim Intel support from an arm64-only run"; owner questionnaire 2026-12-16; the measured host is
+arm64 (Apple M4).
+
+The M18 release candidate targets Apple Silicon only. M18 builds no universal binary and makes no
+Intel or x86_64 claim in any user-facing document. The support statement reads as **Apple Silicon
+(arm64) only; Intel/x86_64 unsupported**, and the architecture line in the documentation is a
+measured statement about what was exercised, not a preference. A universal build, if the owner
+later wants one, is new work with its own evidence requirement: an x86_64 slice cannot be claimed
+from an arm64-only run, so it needs either native Intel hardware or an explicit, labelled
+limitation — the same honesty rule the roadmap already applies to macOS versions.
+
+This ruling narrows scope; it removes no gate. The roadmap still requires that every advertised
+capability is measured on the candidate, and the arm64-only statement is itself an advertised
+capability that phase E must state and phase F must list.
+
+## D-027 — macOS 14 is declared as the minimum but not exercised in M18
+
+**Status:** settled 2026-12-16 (owner decision, M18 planning).
+**Source:** [roadmap](ROADMAP.md#m18--release-candidate-and-everyday-installation) — "Exercise
+macOS 14 and other supported versions/architectures actually distributed"; `Package.swift`
+declares `.macOS(.v14)`; owner questionnaire 2026-12-16; the only available machine runs macOS 27.3
+(Darwin 27.3.0, arm64).
+
+`Package.swift` keeps its `.macOS(.v14)` floor, so macOS 14 remains the declared minimum
+supported version. No macOS 14 machine or VM is available, so M18 cannot exercise it and does not
+claim to. The user-facing support statement must read as **minimum macOS 14; verified on macOS 27.3
+(arm64)**, and the acceptance record must list the macOS 14 verification as an open, disclosed
+limitation that moves to M19. No document may imply that macOS 14 was tested.
+
+The roadmap acceptance for M18 — "no hidden unchecked gate remains" — is therefore read as: every
+gate that M18 can run is closed, and the one gate that cannot run is named, owned and carried
+forward rather than dropped. Phase F lists it explicitly. Silently narrowing the claim, dropping
+the macOS 14 sentence, or describing macOS 14 as verified would each violate this ruling.
