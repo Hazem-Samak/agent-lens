@@ -1,6 +1,6 @@
 # M12 hand-off — safe stop point (2026-11-13)
 
-> **M17 on `codex/m17-bundled-cli`** — The [plan](briefs/M17-plan.md) and [acceptance record](walkthroughs/M17-acceptance.md) cover the packaged CLI, opt-in link, native Settings and independent tests. Check hosted results on the exact PR head and wait for the owner's merge decision. M18 and release work require separate authorization.
+> **M17 delivered — 2026-12-13:** [PR #8](https://github.com/Hazem-Samak/agent-lens/pull/8) merged into `main` on 2026-12-13 at `5c87281` (head `f0f9b1e`). Hosted [CI](https://github.com/Hazem-Samak/agent-lens/actions/runs/49158941663) both jobs successful. The [plan](briefs/M17-plan.md) and [acceptance record](walkthroughs/M17-acceptance.md) cover the packaged CLI, opt-in link, native Settings and independent tests; historical evidence and limitations remain on record. M18 and release work require separate authorization.
 >
 > **M16 delivered — 2026-12-13:** [PR #7](https://github.com/Hazem-Samak/agent-lens/pull/7) merged into `main` on 2026-12-13 at `d467d33` (head `3bdc112`). Hosted [CI](https://github.com/Hazem-Samak/agent-lens/actions/runs/49099871354) passed on that merge. No release was authorized. The 300 ms draw target was missed. The
 > [acceptance record](walkthroughs/M16-acceptance.md) covers saved inventory, the menu-bar

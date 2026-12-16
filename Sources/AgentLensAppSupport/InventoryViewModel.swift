@@ -2111,31 +2111,45 @@ public final class InventoryViewModel {
         savedInventoryReadBaseGeneration = generation
         savedInventoryReadLaunchGeneration = launchGeneration
         let readGeneration = savedInventoryReadGeneration
-        savedInventoryReadTask = Task { @MainActor [weak self] in
+        let service = self.service
+        // The bounded read starts on a detached task so disk access begins at controller
+        // initialization instead of waiting for the main actor's first scheduling turn. State is
+        // still published and checked only on the main actor, under the same read generation.
+        savedInventoryReadTask = Task.detached { [weak self] in
             let cached = await store.read()
-            guard let self else { return }
-            defer {
-                if self.savedInventoryReadGeneration == readGeneration {
-                    self.savedInventoryReadTask = nil
+            let publishedCounts = await MainActor.run { [weak self] () -> Bool in
+                guard let self else { return false }
+                guard self.isSavedInventoryReadCurrent(readGeneration),
+                      let cached
+                else {
+                    if self.savedInventoryReadGeneration == readGeneration {
+                        self.savedInventoryReadTask = nil
+                    }
+                    return false
                 }
+                self.savedInventory = cached
+                self.savedInventoryDisplayNames = []
+                self.savedInventoryNamesResolved = false
+                return true
             }
-            guard self.isSavedInventoryReadCurrent(readGeneration),
-                  let cached
-            else {
-                return
-            }
-            self.savedInventory = cached
-            self.savedInventoryDisplayNames = []
-            self.savedInventoryNamesResolved = false
+            guard publishedCounts, let cached else { return }
 
-            let names = await self.service.displayNames(forRegistryIDs: cached.installedRegistryIDs)
-            guard self.isSavedInventoryReadCurrent(readGeneration),
-                  self.savedInventory == cached
-            else {
-                return
+            let names = await service.displayNames(forRegistryIDs: cached.installedRegistryIDs)
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                defer {
+                    if self.savedInventoryReadGeneration == readGeneration {
+                        self.savedInventoryReadTask = nil
+                    }
+                }
+                guard self.isSavedInventoryReadCurrent(readGeneration),
+                      self.savedInventory == cached
+                else {
+                    return
+                }
+                self.savedInventoryDisplayNames = names
+                self.savedInventoryNamesResolved = true
             }
-            self.savedInventoryDisplayNames = names
-            self.savedInventoryNamesResolved = true
         }
     }
 

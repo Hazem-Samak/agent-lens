@@ -5,3 +5,4 @@
 xcuserdata/
 .perch/
 .workbuddy-ai/
+__pycache__/

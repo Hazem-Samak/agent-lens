@@ -55,7 +55,7 @@ The app diagnoses first and manages second. It is not a generic package manager,
 | M14 | Python tool support | Delivered to `main` at `24e3254` (PR #5, 2026-12-03). Hosted CI [run 47121240808](https://github.com/Hazem-Samak/agent-lens/actions/runs/47121240808) passed at that SHA |
 | M15 | Cargo tool support | Closed after feasibility; Cargo support deferred, not delivered |
 | M16 | Cached launch, menu bar, and opt-in refresh | Delivered to `main` via #7 on 2026-12-13 (`d467d33`). The 300 ms first saved-summary draw target was not met. [Acceptance](walkthroughs/M16-acceptance.md) |
-| M17 | Bundled CLI and opt-in Terminal link | [Branch acceptance record](walkthroughs/M17-acceptance.md). Owner merge decision pending. |
+| M17 | Bundled CLI and opt-in Terminal link | Delivered to `main` via PR #8 on 2026-12-13 at `5c87281` (head `f0f9b1e`). Hosted CI [run 49158941663](https://github.com/Hazem-Samak/agent-lens/actions/runs/49158941663) both jobs successful. [Acceptance and limitations](walkthroughs/M17-acceptance.md) |
 | M18 | Clean release candidate | Requires every advertised capability measured |
 | M19 | Signed public distribution and app self-update | Full scoped finish line |
 
@@ -179,6 +179,8 @@ accepted npm Update and Uninstall.
 
 ### M17 — bundled CLI and opt-in installation
 
+**Status:** Delivered to `main` by [PR #8](https://github.com/Hazem-Samak/agent-lens/pull/8) on 2026-12-13 at `5c87281` (head `f0f9b1e`). Hosted CI [run 49158941663](https://github.com/Hazem-Samak/agent-lens/actions/runs/49158941663) both jobs successful. [Acceptance and limitations](walkthroughs/M17-acceptance.md).
+
 **User result:** the app includes the same-engine `agent-lens` CLI and can optionally expose it to Terminal.
 
 - Bundle the CLI and resources so they resolve without repository/build-tree access.
@@ -289,4 +291,4 @@ Pip and pipx support provides read-only diagnostics and guidance. The CLI expose
 and has no mutation verb (D-022). The observed standalone `hermes` wrapper remains informational
 because it lacks a uv receipt. PyPI queries require affirmative public-index evidence. Any release
 remains a separate owner decision. The owner closed M15 after [feasibility](walkthroughs/M15-A-evidence/report.md)
-with Cargo support deferred. [M16](#m16--cached-launch-menu-bar-and-opt-in-refresh) is delivered. [PR #7](https://github.com/Hazem-Samak/agent-lens/pull/7) merged into `main` on 2026-12-13 at `d467d33` (head `3bdc112`). Hosted [CI](https://github.com/Hazem-Samak/agent-lens/actions/runs/49099871354) passed on that merge. No release was authorized. [M17](#m17--bundled-cli-and-opt-in-installation) is on `codex/m17-bundled-cli`. See the [phase plan](briefs/M17-plan.md) and [independent evidence](walkthroughs/M17-acceptance.md). Verify CI at the exact PR head, then wait for the owner's merge decision. M18 and public distribution require separate authorization.
+with Cargo support deferred. [M16](#m16--cached-launch-menu-bar-and-opt-in-refresh) is delivered. [PR #7](https://github.com/Hazem-Samak/agent-lens/pull/7) merged into `main` on 2026-12-13 at `d467d33` (head `3bdc112`). Hosted [CI](https://github.com/Hazem-Samak/agent-lens/actions/runs/49099871354) passed on that merge. No release was authorized. [M17](#m17--bundled-cli-and-opt-in-installation) is delivered: [PR #8](https://github.com/Hazem-Samak/agent-lens/pull/8) merged into `main` on 2026-12-13 at `5c87281` (head `f0f9b1e`); hosted [CI](https://github.com/Hazem-Samak/agent-lens/actions/runs/49158941663) both jobs successful. See the [phase plan](briefs/M17-plan.md) and [independent evidence](walkthroughs/M17-acceptance.md); historical evidence and limitations remain on record. M18 and public distribution require separate authorization.
