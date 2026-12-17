@@ -406,13 +406,27 @@ def main():
     child_env.pop("PACKAGE_RESOURCE_BUNDLE_PATH", None)
     child_env.pop("PACKAGE_RESOURCE_BUNDLE_URL", None)
 
+    # M18-A: the shipped release candidate must name no absolute build path. On Darwin, SwiftPM
+    # links every product with debug information by default and leaves the linker's debug map in
+    # the executable; the symbol string table that map references repeats the absolute source,
+    # object and scratch paths. Measured on a default release build, both packaged executables
+    # carried 80 and 52 occurrences of the checkout path alone, all inside __LINKEDIT.
+    # `-debug-info-format none` stops that map from being produced, so the leak is removed at the
+    # build step instead of by rewriting the shipped bytes afterwards.
+    #
+    # The flag is release-only on purpose. The debug bundle is a local development artifact that is
+    # never shipped, and it keeps its default debug information so the debug configuration stays a
+    # debuggable target. Both packaged executables are built with the same flag set, so the
+    # packaged CLI is still byte-identical to the product the same build produced.
+    debug_info_flags = ["-debug-info-format", "none"] if config == "release" else []
+
     # 1. Build the product AgentLensApp using swift build
     build_cmd = [
         "swift", "build",
         "--product", "AgentLensApp",
         "--configuration", config,
-        "--scratch-path", str(spm_scratch)
-    ]
+        "--scratch-path", str(spm_scratch),
+    ] + debug_info_flags
     sys.stderr.write(f"build-dev-app: building AgentLensApp with SwiftPM ({config})...\n")
     build_proc = subprocess.run(build_cmd, cwd=repo_root, env=child_env, stdout=sys.stderr, stderr=sys.stderr)
     if build_proc.returncode != 0:
@@ -444,8 +458,8 @@ def main():
         "swift", "build",
         "--product", "agent-lens",
         "--configuration", config,
-        "--scratch-path", str(spm_scratch)
-    ]
+        "--scratch-path", str(spm_scratch),
+    ] + debug_info_flags
     sys.stderr.write(f"build-dev-app: building agent-lens with SwiftPM ({config})...\n")
     cli_build_proc = subprocess.run(
         cli_build_cmd, cwd=repo_root, env=child_env, stdout=sys.stderr, stderr=sys.stderr

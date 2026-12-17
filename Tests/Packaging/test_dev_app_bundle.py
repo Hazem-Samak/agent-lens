@@ -10,6 +10,7 @@ import json
 import os
 import pathlib
 import plistlib
+import pwd
 import re
 import shlex
 import shutil
@@ -74,6 +75,104 @@ def registry_file_in_app(app: pathlib.Path) -> pathlib.Path:
     with open(app / "Contents" / "Info.plist", "rb") as fp:
         plist = plistlib.load(fp)
     return registry_file_in_bundle(app / plist["AgentLensCoreResourceBundlePath"])
+
+
+# Thin and fat Mach-O magic numbers, either byte order. A packaged bundle's only images are the app
+# executable and the CLI; everything else it ships is metadata or the registry resource.
+MACHO_MAGICS = frozenset({
+    b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe",
+    b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe",
+    b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca",
+})
+
+
+def is_macho(path: pathlib.Path) -> bool:
+    """Whether this file is a Mach-O image."""
+    with open(path, "rb") as fp:
+        return fp.read(4) in MACHO_MAGICS
+
+
+class MachoBlock:
+    """One otool load-command block, whose printed fields arrive in an order that varies."""
+
+    def __init__(self, kind: str, sectname: str = ""):
+        self.kind = kind
+        self.sectname = sectname
+        self.segname = ""
+        self.fileoff = -1
+        self.filesize = -1
+        self.offset = -1
+        self.size = -1
+
+
+def macho_layout(path: pathlib.Path):
+    """(debug-carrier ranges, LC_RPATH values) of one Mach-O image.
+
+    Carriers are the places the Darwin toolchain legitimately repeats absolute build paths: the
+    __LINKEDIT segment holds the linker's debug map and the symbol string table that map
+    references, and a __debug_* section is the other documented carrier. A path anywhere else in
+    the image is program data or a load command, which is a real dependency on the producing
+    machine rather than an artefact of debug information.
+    """
+    inspected = subprocess.run(
+        ["/usr/bin/otool", "-l", str(path)], capture_output=True, text=True, timeout=120
+    )
+    if inspected.returncode != 0:
+        raise AssertionError(f"otool -l failed on {path.name}: {inspected.stderr.strip()}")
+
+    carriers = []
+    rpaths = []
+    block = None
+    in_rpath = False
+
+    def flush():
+        nonlocal block
+        if block is None:
+            return
+        if block.kind == "segment":
+            if block.segname == "__LINKEDIT" and block.fileoff >= 0 and block.filesize > 0:
+                carriers.append((block.fileoff, block.fileoff + block.filesize))
+        elif block.offset >= 0 and block.size > 0 and block.sectname.startswith("__debug_"):
+            carriers.append((block.offset, block.offset + block.size))
+        block = None
+
+    for raw_line in inspected.stdout.splitlines():
+        line = raw_line.strip()
+        if line.startswith("cmd LC_SEGMENT"):
+            flush()
+            in_rpath = False
+            block = MachoBlock("segment")
+            continue
+        if line.startswith("cmd LC_RPATH"):
+            flush()
+            in_rpath = True
+            continue
+        if line.startswith("cmd "):
+            flush()
+            in_rpath = False
+            continue
+        if line.startswith("sectname "):
+            flush()
+            in_rpath = False
+            block = MachoBlock("section", line.split(None, 1)[1])
+            continue
+        if in_rpath and line.startswith("path "):
+            rpaths.append(line[len("path "):].rsplit(" (offset ", 1)[0])
+            continue
+        if block is None:
+            continue
+        if not block.segname and line.startswith("segname "):
+            block.segname = line.split(None, 1)[1]
+        elif line.startswith("fileoff "):
+            block.fileoff = int(line.split()[1])
+        elif line.startswith("filesize "):
+            block.filesize = int(line.split()[1])
+        elif line.startswith("offset "):
+            block.offset = int(line.split()[1])
+        elif line.startswith("size "):
+            block.size = int(line.split()[1], 16)
+    flush()
+    return carriers, rpaths
 
 
 class DevAppBundlePackagingTests(unittest.TestCase):
@@ -1140,9 +1239,10 @@ class DevAppBundlePackagingTests(unittest.TestCase):
         self.assertGreater(cli.stat().st_size, 0, "The bundled CLI must not be empty")
 
         # Same product bytes as the real build of the SAME configuration and scratch tree.
-        # The product is the exact sibling of the unique built Core resource bundle. An optimized
-        # build also emits `agent-lens.dSYM/Contents/Resources/DWARF/agent-lens`, so a recursive
-        # match by name would find two candidates and could compare against the symbol file.
+        # The product is the exact sibling of the unique built Core resource bundle. A build that
+        # keeps SwiftPM's default Darwin debug information also emits
+        # `agent-lens.dSYM/Contents/Resources/DWARF/agent-lens`, so a recursive match by name could
+        # find two candidates and compare against the symbol file; the sibling keeps it literal.
         built_cli = self.built_core_bundle().parent / "agent-lens"
         self.assertTrue(built_cli.is_file(), f"Built CLI product missing at {built_cli}")
         self.assertFalse(built_cli.is_symlink(),
@@ -1659,6 +1759,120 @@ class DevAppBundlePackagingTests(unittest.TestCase):
                 self.run_isolated_cli(executable, iso, ["scan", "--offline"]),
                 "app metadata is unreadable",
                 f"linked Info.plist ({label})",
+            )
+
+    def test_19_packaged_bundle_carries_no_build_absolute_paths(self):
+        """M18-A: the shipped bundle must not name the repository, build tree or account home.
+
+        The release candidate is built with `-debug-info-format none`, so the Darwin linker never
+        writes the debug map whose symbol string table used to repeat this checkout, the scratch
+        tree and the producing account's home. Every file in that bundle must be clean.
+
+        The debug bundle is a local development artifact that is never shipped, and it keeps its
+        default debug information so the debug configuration stays a debuggable target. Its two
+        Mach-O images may repeat those paths only in debug carriers (__LINKEDIT and any __debug_*
+        section), or inside the one LC_RPATH SwiftPM records for the package-framework directory it
+        creates in the build tree. This package declares no external package dependency, so that
+        directory is empty and its entry resolves nothing; it is matched as an exact string inside
+        the build tree, never by prefix. Any other absolute path, in either configuration, is a
+        leak — which is what keeps the allowance a statement about debug metadata rather than a
+        debug build silently excusing the defect.
+        """
+        if self.app_path.name == "AgentLensApp-release.app":
+            configuration = "release"
+        elif self.app_path.name == "AgentLensApp-debug.app":
+            configuration = "debug"
+        else:
+            self.fail(
+                "the packaged app must keep the builder's configuration name, "
+                "AgentLensApp-release.app or AgentLensApp-debug.app, "
+                f"not {self.app_path.name!r}"
+            )
+
+        build_tree = self.swiftpm_dir.resolve()
+        # The producing account's home comes from the password database, not $HOME: an isolated
+        # probe sets a disposable HOME, and the bundle must still never name the real account.
+        candidates = [
+            ("repository", self.repo_root.resolve()),
+            ("build tree", build_tree),
+            ("scratch root", self.root.resolve()),
+            ("producing account home", pwd.getpwuid(os.getuid()).pw_dir),
+            ("probe home", pathlib.Path.home()),
+        ]
+        prefixes = []
+        seen = set()
+        for label, value in candidates:
+            text = str(value) if value else ""
+            if len(text) < 2 or text == "/" or text in seen:
+                continue
+            seen.add(text)
+            prefixes.append((text, label))
+        self.assertTrue(
+            {str(self.repo_root.resolve()), str(build_tree)} <= seen,
+            "the repository and build-tree prefixes must always be scanned",
+        )
+
+        scanned = 0
+        images = 0
+        leaks = []
+        for entry in sorted(self.app_path.rglob("*")):
+            relative = entry.relative_to(self.app_path)
+            if entry.is_symlink():
+                target = os.readlink(entry)
+                leaks.extend(
+                    (relative, label, 0, "symlink target")
+                    for prefix, label in prefixes
+                    if target.startswith(prefix)
+                )
+                continue
+            if not entry.is_file():
+                continue
+            scanned += 1
+            data = entry.read_bytes()
+            permitted = []
+            if is_macho(entry):
+                images += 1
+                if configuration == "debug":
+                    permitted, rpaths = macho_layout(entry)
+                    for value in rpaths:
+                        if not (value.startswith(str(build_tree) + "/")
+                                and value.endswith("/PackageFrameworks")):
+                            continue
+                        encoded = value.encode("utf-8")
+                        cursor = 0
+                        while True:
+                            start = data.find(encoded, cursor)
+                            if start < 0:
+                                break
+                            cursor = start + 1
+                            permitted.append((start, start + len(encoded)))
+            for prefix, label in prefixes:
+                needle = prefix.encode("utf-8")
+                cursor = 0
+                while True:
+                    offset = data.find(needle, cursor)
+                    if offset < 0:
+                        break
+                    cursor = offset + 1
+                    if any(low <= offset and offset + len(needle) <= high
+                           for low, high in permitted):
+                        continue
+                    leaks.append((relative, label, offset, ""))
+
+        self.assertGreaterEqual(
+            scanned, 5, "the bundle must ship its metadata, two images and the registry resource"
+        )
+        self.assertEqual(
+            images, 2, "the bundle must ship exactly the app executable and the bundled CLI"
+        )
+        if leaks:
+            detail = "\n".join(
+                f"  {name} [{label}] at byte {offset}{f' ({note})' if note else ''}"
+                for name, label, offset, note in leaks[:12]
+            )
+            self.fail(
+                f"the {configuration} bundle embeds {len(leaks)} absolute producing-machine "
+                f"path(s) outside debug metadata:\n{detail}"
             )
 
 def parse_args():
