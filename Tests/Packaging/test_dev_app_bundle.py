@@ -1777,6 +1777,19 @@ class DevAppBundlePackagingTests(unittest.TestCase):
         the build tree, never by prefix. Any other absolute path, in either configuration, is a
         leak — which is what keeps the allowance a statement about debug metadata rather than a
         debug build silently excusing the defect.
+
+        One further debug-only literal is generated rather than authored: the native SwiftPM
+        accessor compiles an absolute fallback to the built Core bundle into each DEBUG image, as
+        the NUL-terminated `let buildPath = "<build tree>/<bundle>"` C string. That is a
+        debuggable build's own pointer to the tree that produced it, so exactly those bytes are
+        excused, and only in a debug Mach-O image. The literal must be byte-identical to
+        `built_core_bundle()` and bounded by NUL terminators on both sides; a release bundle gets
+        no allowance at all, and a match that merely shares the literal's prefix, runs past its
+        last byte or reaches back before its first is still reported.
+
+        The bundle's mandatory regular files are asserted positively, in either SwiftPM resource
+        layout, instead of being inferred from a file count: the count changes with the layout,
+        the four named files do not.
         """
         if self.app_path.name == "AgentLensApp-release.app":
             configuration = "release"
@@ -1812,7 +1825,30 @@ class DevAppBundlePackagingTests(unittest.TestCase):
             "the repository and build-tree prefixes must always be scanned",
         )
 
-        scanned = 0
+        # The bundle must carry exactly these four regular files, in either SwiftPM resource
+        # layout: the main declaration, the app image, the CLI image and the registry. The
+        # registry is resolved through the same helper the rest of the suite uses, which finds the
+        # structured layout (Contents/Resources/DefaultDetectors.json beside the nested bundle's
+        # own Info.plist) and the flat layout (DefaultDetectors.json at the bundle root, with no
+        # nested declaration) exactly, instead of a file count standing in for them all.
+        main_plist_path = self.app_path / "Contents" / "Info.plist"
+        with open(main_plist_path, "rb") as fp:
+            main_plist = plistlib.load(fp)
+        mandatory_files = [
+            ("main Info.plist", main_plist_path),
+            ("app executable",
+             self.app_path / "Contents" / "MacOS" / main_plist["CFBundleExecutable"]),
+            ("bundled CLI", self.app_path / "Contents" / "MacOS" / "agent-lens"),
+            ("bundled registry", registry_file_in_app(self.app_path)),
+        ]
+
+        # The native SwiftPM accessor compiles its absolute fallback to the build tree's real Core
+        # product bundle into DEBUG images only; a release image never gets this allowance.
+        native_accessor_path = (
+            str(self.built_core_bundle()).encode("utf-8") if configuration == "debug" else None
+        )
+
+        scanned_files = set()
         images = 0
         leaks = []
         for entry in sorted(self.app_path.rglob("*")):
@@ -1827,7 +1863,7 @@ class DevAppBundlePackagingTests(unittest.TestCase):
                 continue
             if not entry.is_file():
                 continue
-            scanned += 1
+            scanned_files.add(relative)
             data = entry.read_bytes()
             permitted = []
             if is_macho(entry):
@@ -1846,6 +1882,18 @@ class DevAppBundlePackagingTests(unittest.TestCase):
                                 break
                             cursor = start + 1
                             permitted.append((start, start + len(encoded)))
+                    if native_accessor_path is not None:
+                        cursor = 0
+                        while True:
+                            start = data.find(native_accessor_path, cursor)
+                            if start < 0:
+                                break
+                            cursor = start + 1
+                            end = start + len(native_accessor_path)
+                            # Exact: the complete NUL-terminated C string the accessor compiled,
+                            # not a substring of a longer path.
+                            if (start == 0 or data[start - 1] == 0) and data[end:end + 1] == b"\x00":
+                                permitted.append((start, end))
             for prefix, label in prefixes:
                 needle = prefix.encode("utf-8")
                 cursor = 0
@@ -1859,9 +1907,18 @@ class DevAppBundlePackagingTests(unittest.TestCase):
                         continue
                     leaks.append((relative, label, offset, ""))
 
-        self.assertGreaterEqual(
-            scanned, 5, "the bundle must ship its metadata, two images and the registry resource"
-        )
+        for label, path in mandatory_files:
+            inside = self.app_path in path.parents
+            self.assertTrue(
+                inside and path.is_file(),
+                f"the bundle must ship its {label} as a regular file inside the bundle: {path}",
+            )
+            relative = path.relative_to(self.app_path)
+            self.assertIn(
+                relative, scanned_files,
+                f"the bundle's {label} at {relative} must be a non-symlink regular file the leak "
+                f"scan visits",
+            )
         self.assertEqual(
             images, 2, "the bundle must ship exactly the app executable and the bundled CLI"
         )
